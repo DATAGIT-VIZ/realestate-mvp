@@ -33,6 +33,11 @@ function rowToCrm(r: Record<string, unknown>): CRMLead {
     escalated:    (r.escalated as boolean)  ?? false,
     industry:     (r.industry as string)    ?? null,
     customFields: (r.custom_fields as Record<string, unknown>) ?? {},
+    dealValue:    (r.deal_value as number)   ?? null,
+    gapDays:      (r.gap_days as number)     ?? null,
+    decayFlagged: (r.decay_flagged as boolean) ?? false,
+    followUpDate: (r.follow_up_date as string) ?? null,
+    lastContactAt:(r.last_contact_at as string) ?? null,
     createdAt:    r.created_at as string,
     updatedAt:    r.updated_at as string,
   }
@@ -128,6 +133,9 @@ export async function PATCH(req: NextRequest, { params }: RouteCtx) {
     if (body.propertyType !== undefined) update.property_type = Array.isArray(body.propertyType) ? body.propertyType[0] : body.propertyType
     if (body.intentScore  !== undefined) update.intent_score  = body.intentScore
     if (body.escalated    !== undefined) update.escalated     = Boolean(body.escalated)
+    if (body.dealValue    !== undefined) update.deal_value    = body.dealValue
+    if (body.industry     !== undefined) update.industry      = body.industry
+    if (body.customFields !== undefined) update.custom_fields = body.customFields
 
     // Recalculate intent score when qualification fields change
     const scoreFields = ['phone','email','budgetMin','budgetMax','timeline','sourcePortal']

@@ -27,6 +27,11 @@ function rowToCrm(r: Record<string, unknown>): CRMLead {
     escalated:    (r.escalated as boolean) ?? false,
     industry:     (r.industry as string)    ?? null,
     customFields: (r.custom_fields as Record<string, unknown>) ?? {},
+    dealValue:    (r.deal_value as number)   ?? null,
+    gapDays:      (r.gap_days as number)     ?? null,
+    decayFlagged: (r.decay_flagged as boolean) ?? false,
+    followUpDate: (r.follow_up_date as string) ?? null,
+    lastContactAt:(r.last_contact_at as string) ?? null,
     createdAt:    r.created_at as string,
     updatedAt:    r.updated_at as string,
   }
@@ -113,6 +118,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json() as CRMLeadInput & {
       industry?: string | null
       customFields?: Record<string, unknown>
+      dealValue?: number
     }
     // Name + at least one of phone / email (niche-agnostic: hospitality/D2C may be email-only)
     if (!body.firstName || (!body.phone && !body.email)) {
@@ -165,6 +171,7 @@ export async function POST(req: NextRequest) {
       status:         body.status                     ?? 'New',
       industry:       body.industry                   ?? null,
       custom_fields:  body.customFields               ?? {},
+      deal_value:     body.dealValue                  ?? null,
     }
     if (body.city) insertRow.city = body.city
 

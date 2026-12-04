@@ -13,7 +13,7 @@
 
 // Core columns an import field can target (these match lead-import's InternalField).
 export type CoreColumn =
-  | 'name' | 'phone' | 'email' | 'source' | 'city' | 'budget' | 'propertyType' | 'timeline' | 'notes'
+  | 'name' | 'phone' | 'email' | 'source' | 'city' | 'budget' | 'propertyType' | 'timeline' | 'notes' | 'dealValue'
 
 export type FieldType =
   | 'text' | 'email' | 'phone' | 'url' | 'number' | 'date' | 'select' | 'textarea'
@@ -72,6 +72,10 @@ const F = {
     key: 'notes', label, type: 'textarea', storage: 'core', coreColumn: 'notes',
     aliases: ['notes', 'remarks', 'comments', 'note', 'remark', 'description', 'message', ...aliases],
   }),
+  dealValue: (label = 'Deal / Contract value (₹)'): FieldDef => ({
+    key: 'deal_value', label, type: 'number', storage: 'core', coreColumn: 'dealValue',
+    aliases: ['deal value', 'contract value', 'value', 'deal size', 'contract', 'estimated value', 'quote'],
+  }),
 }
 
 // ─── Per-niche field sets ───────────────────────────────────────────────────────
@@ -84,6 +88,7 @@ const REAL_ESTATE: FieldDef[] = [
   F.budget('Budget'),
   F.propertyType(),
   F.timeline(),
+  F.dealValue('Budget / Deal value (₹)'),
   F.notes(),
 ]
 
@@ -98,6 +103,7 @@ const HOSPITALITY: FieldDef[] = [
   { key: 'booking_system_pms', label: 'Booking System / PMS', type: 'text', storage: 'custom',
     aliases: ['booking system', 'pms', 'booking system/pms', 'booking', 'property management system'] },
   F.source('Lead Source'),
+  F.dealValue(),
   { key: 'next_steps', label: 'Next Steps', type: 'textarea', storage: 'custom',
     aliases: ['next steps', 'next step', 'action', 'next action'] },
   F.notes('Notes / Reference', ['extra notes', 'reference', 'extra notes/reference']),
@@ -109,6 +115,7 @@ const D2C: FieldDef[] = [
   F.phone(),
   F.email(),
   F.source('Channel', ['utm_source', 'ad channel', 'store']),
+  F.dealValue(),
   F.notes(),
 ]
 
@@ -200,4 +207,20 @@ export function getNicheStages(industry?: string | null): Record<string, StageDe
 /** One canonical status's label+description for a niche. Unknown status → passthrough label. */
 export function getStage(industry: string | null | undefined, status: string): StageDef {
   return getNicheStages(industry)[status] ?? { label: status, description: '' }
+}
+
+// ─── Money metric + weighted pipeline ────────────────────────────────────────────
+/** Single money accessor: service deal_value first, legacy RE budget as fallback. */
+export function leadMoney(l: { dealValue?: number | null; budgetMax?: number | null; budgetMin?: number | null }): number {
+  return l.dealValue ?? l.budgetMax ?? l.budgetMin ?? 0
+}
+
+/** Win-probability by canonical stage — for weighted pipeline forecasting. */
+export const STAGE_PROBABILITY: Record<string, number> = {
+  New: 0.1, Cold: 0.25, Warm: 0.5, Hot: 0.75, Closed: 1, Hold: 0.1, Disqualified: 0,
+}
+
+/** Weighted (probability-adjusted) value of a lead. */
+export function weightedMoney(l: { status?: string | null; dealValue?: number | null; budgetMax?: number | null; budgetMin?: number | null }): number {
+  return leadMoney(l) * (STAGE_PROBABILITY[l.status ?? 'New'] ?? 0)
 }

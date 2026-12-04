@@ -159,7 +159,8 @@ export const ORDER: StageId[] = ['New', 'Cold', 'Warm', 'Hot', 'Hold', 'Closed',
 export const stageOfLead = (l: CRMLead) => stageOf(l.status)
 export const isOpenLead = (l: CRMLead) => OPEN.includes(stageOfLead(l))
 export const scoreOf = (l: CRMLead) => l.intentScore ?? 0
-export const valueOf = (l: CRMLead) => Number(l.budgetMax ?? l.budgetMin ?? 0) || 0
+// Money accessor: service deal_value first, legacy RE budget as fallback
+export const valueOf = (l: CRMLead) => Number(l.dealValue ?? l.budgetMax ?? l.budgetMin ?? 0) || 0
 export const ms = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() || 0 : 0)
 export const created = (l: CRMLead) => ms(l.createdAt)
 /** Won and dropped leads are dated by their last update: the leads table has no closed_at column */

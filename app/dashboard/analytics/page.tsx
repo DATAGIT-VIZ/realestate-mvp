@@ -42,18 +42,18 @@ const SCORE_BANDS = [
   { label: '0–39',   sub: 'Low',         min: 0,  max: 40,  color: '#98A2B3' },
 ]
 const BUDGETS = [
-  { label: 'Under ₹50 L',  min: 1,   max: 5e6 },
-  { label: '₹50 L – 1 Cr', min: 5e6, max: 1e7 },
-  { label: '₹1 – 2 Cr',    min: 1e7, max: 2e7 },
-  { label: '₹2 – 5 Cr',    min: 2e7, max: 5e7 },
-  { label: '₹5 Cr and up', min: 5e7, max: Infinity },
+  { label: 'Under ₹1 L',   min: 1,     max: 1e5 },
+  { label: '₹1 – 5 L',     min: 1e5,   max: 5e5 },
+  { label: '₹5 – 10 L',    min: 5e5,   max: 1e6 },
+  { label: '₹10 – 25 L',   min: 1e6,   max: 2.5e6 },
+  { label: '₹25 L and up', min: 2.5e6, max: Infinity },
 ]
 const DROP_TEXT: Record<StepKey, string> = {
-  in: 'never contacted', contacted: 'never got through', spoke: 'not qualified yet', qualified: 'no EOI yet', eoi: 'not closed yet', won: '',
+  in: 'never contacted', contacted: 'never got through', spoke: 'not qualified yet', qualified: 'no proposal yet', eoi: 'not won yet', won: '',
 }
 const STALL_TITLE: Record<StepKey, string> = {
-  in: 'Never contacted', contacted: 'Contacted, never got through', spoke: 'Spoke, requirements not confirmed',
-  qualified: 'Warm, no EOI yet', eoi: 'Hot, not closed yet', won: '',
+  in: 'Never contacted', contacted: 'Contacted, never got through', spoke: 'Spoke, not yet qualified',
+  qualified: 'Qualified, no proposal yet', eoi: 'Proposal out, not won yet', won: '',
 }
 const FLOW_PARTS = [
   { key: 'hour',    label: 'Reached within an hour', color: BLUE },
@@ -746,7 +746,7 @@ function Scores({ a, long }: { a: Analysis; long: string }) {
     <Panel icon={<Lightning size={18} weight="bold" />} title="Does the intent score hold up?" sub={`Score of the leads that came in during the ${long}, and how each band turned out`} className="h-full">
       <div className="grid grid-cols-2 gap-3">
         <Figure label="Hot leads open" value={nf(a.hotOpen.length)} sub="Hot stage or score 70+" />
-        <Figure label="Their budgets" value={inr(sum(a.hotOpen, valueOf))} sub="Hot pipeline" />
+        <Figure label="Deal values" value={inr(sum(a.hotOpen, valueOf))} sub="Hot pipeline" />
       </div>
       <div className="mt-5 flex h-[120px] items-end gap-1.5" role="img" aria-label="Leads by intent score">
         {a.buckets10.map(b => {
@@ -797,7 +797,7 @@ function Demand({ cohort, journeys, long }: { cohort: InsightLead[]; journeys: M
       if (by === 'city') add(l.city?.trim() || 'City not set', l)
       else if (by === 'area') { const ls = (l.localities ?? []).filter(Boolean); if (ls.length) ls.forEach(x => add(x.trim(), l)); else add('Locality not set', l) }
       else if (by === 'type') { const ts = (l.propertyType ?? []).filter(Boolean); if (ts.length) ts.forEach(x => add(x, l)); else add('Type not set', l) }
-      else { const v = valueOf(l); add(v ? (BUDGETS.find(b => v >= b.min && v < b.max)?.label ?? 'Budget not set') : 'Budget not set', l) }
+      else { const v = valueOf(l); add(v ? (BUDGETS.find(b => v >= b.min && v < b.max)?.label ?? 'Value not set') : 'Value not set', l) }
     }
     const list = [...groups.entries()].map(([label, xs]) => ({
       label, n: xs.length, hot: xs.filter(l => scoreOf(l) >= HOT_SCORE).length,
@@ -854,7 +854,7 @@ function nextStep(l: InsightLead, j: Journey | undefined, now: number): { text: 
   if (st === 'Hot' && idle >= 2) return { text: `Hot, quiet ${idle} days. Call today`, tone: 'red' }
   if (idle >= 7) return { text: `Gone quiet ${idle} days. Re-engage`, tone: 'amber' }
   if (st === 'Hot') return { text: 'Push for the booking', tone: 'green' }
-  if (st === 'Warm') return { text: scoreOf(l) >= 80 ? 'Book a site visit' : 'Share a shortlist', tone: 'blue' }
+  if (st === 'Warm') return { text: scoreOf(l) >= 80 ? 'Book the next call' : 'Send a proposal', tone: 'blue' }
   if (st === 'Cold') return { text: 'Get them on a call', tone: 'blue' }
   return { text: 'Follow up', tone: 'neutral' }
 }

@@ -57,6 +57,10 @@ type CRMLead = {
   status: string | null
   budgetMin: number | null
   budgetMax: number | null
+  dealValue?: number | null
+  gapDays?: number | null
+  decayFlagged?: boolean
+  industry?: string | null
   leadPortalId: string | null
   city: string | null
   escalated: boolean
@@ -64,6 +68,8 @@ type CRMLead = {
   updatedAt: string
 }
 
+// Money accessor: service deal_value first, legacy RE budget as fallback
+const leadVal     = (l: CRMLead): number => l.dealValue ?? l.budgetMax ?? l.budgetMin ?? 0
 const getName     = (l: CRMLead) => `${l.name.firstName} ${l.name.lastName}`.trim() || 'Unnamed'
 const getInitials = (l: CRMLead) => ((l.name.firstName?.[0] ?? '') + (l.name.lastName?.[0] ?? '')).toUpperCase() || '?'
 const getScore    = (l: CRMLead) => l.intentScore ?? 0
@@ -206,17 +212,27 @@ function PipelineChart({ leads }: { leads: CRMLead[] }) {
   const [hover, setHover] = useState(9)
   const year = new Date().getFullYear()
 
+  // Real new-leads counts per month (no fabricated values)
   const months = useMemo(() => Array.from({ length: 12 }, (_, m) => {
     const start = new Date(year, m, 1).getTime(), end = new Date(year, m + 1, 0, 23, 59, 59).getTime()
     const ml = leads.filter(l => { const t = new Date(l.createdAt).getTime(); return t >= start && t <= end })
-    return { label: new Date(year, m, 1).toLocaleDateString('en-IN', { month: 'short' }), value: ml.reduce((s, l) => s + (l.budgetMax ?? l.budgetMin ?? 0), 0) }
+    return { label: new Date(year, m, 1).toLocaleDateString('en-IN', { month: 'short' }), value: ml.length }
   }), [leads, year])
 
+  const countBetween = (from: number, to: number) =>
+    leads.filter(l => { const t = new Date(l.createdAt).getTime(); return t >= from && t < to }).length
+
   const { labels, vals } = useMemo(() => {
-    if (range === '1Y') return { labels: months.map(m => m.label), vals: months.map(m => m.value || 15_000_000 + Math.random() * 40_000_000) }
-    if (range === '6M') { const s = months.slice(6); return { labels: s.map(m => m.label), vals: s.map(m => m.value || 20_000_000 + Math.random() * 60_000_000) } }
-    if (range === '1M') return { labels: ['W1','W2','W3','W4'], vals: Array.from({length:4}, () => 10_000_000 + Math.random() * 40_000_000) }
-    return { labels: ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], vals: Array.from({length:7}, () => 5_000_000 + Math.random() * 25_000_000) }
+    if (range === '1Y') return { labels: months.map(m => m.label), vals: months.map(m => m.value) }
+    if (range === '6M') { const s = months.slice(6); return { labels: s.map(m => m.label), vals: s.map(m => m.value) } }
+    if (range === '1M') {
+      const lab: string[] = [], v: number[] = []
+      for (let w = 3; w >= 0; w--) { const end = Date.now() - w * 7 * 86400000; v.push(countBetween(end - 7 * 86400000, end)); lab.push(`W${4 - w}`) }
+      return { labels: lab, vals: v }
+    }
+    const lab: string[] = [], v: number[] = []
+    for (let d = 6; d >= 0; d--) { const day = new Date(); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - d); const s = day.getTime(); v.push(countBetween(s, s + 86400000)); lab.push(day.toLocaleDateString('en-IN', { weekday: 'short' })) }
+    return { labels: lab, vals: v }
   }, [range, months])
 
   const totalVal = vals.reduce((s, v) => s + v, 0)
@@ -233,11 +249,10 @@ function PipelineChart({ leads }: { leads: CRMLead[] }) {
     <Card style={{ padding: '18px 20px 12px' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
         <div>
-          <CardTitle>Pipeline movement</CardTitle>
+          <CardTitle>New leads over time</CardTitle>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 10 }}>
-            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 22, fontWeight: 700, letterSpacing: -.6, color: TEXT }}>{formatPipeline(totalVal)}</span>
-            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11, fontWeight: 600, color: EMERALD }}>+22%</span>
-            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11, color: LABEL }}>vs prior {range === '1Y' ? 'year' : range === '6M' ? '6 mo' : range === '1M' ? 'month' : 'week'}</span>
+            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 22, fontWeight: 700, letterSpacing: -.6, color: TEXT }}>{totalVal.toLocaleString('en-IN')}</span>
+            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11, color: LABEL }}>new {range === '1Y' ? 'this year' : range === '6M' ? 'in 6 mo' : range === '1M' ? 'this month' : 'this week'}</span>
           </div>
         </div>
         <div style={{ flex: 1 }} />
@@ -384,10 +399,10 @@ function CalendarWidget() {
 }
 
 // ─── Pipeline funnel (horizontal bars, tabbed) ────────────────────────────────────
-type FunnelTab = 'Status' | 'Source' | 'Budget'
+type FunnelTab = 'Status' | 'Source' | 'Value'
 const STAGE_COLORS: Record<string, string> = {
   New: BLUE, Cold: BLUE_L, Warm: AMBER, Hot: '#1D4ED8', Closed: EMERALD,
-  '< ₹50 L': '#94a3b8', '₹50 L – 1 Cr': BLUE, '₹1 – 2 Cr': BLUE_L, '₹2 – 5 Cr': AMBER, '₹5 Cr +': EMERALD,
+  Unvalued: '#94a3b8', '< ₹1 L': BLUE, '₹1–5 L': BLUE_L, '₹5–10 L': AMBER, '₹10 L +': EMERALD,
 }
 
 function FunnelCard({ leads }: { leads: CRMLead[] }) {
@@ -397,7 +412,7 @@ function FunnelCard({ leads }: { leads: CRMLead[] }) {
     if (tab === 'Status') {
       return ['New','Cold','Warm','Hot','Closed'].map(name => {
         const sl = leads.filter(l => (l.status ?? 'New') === name)
-        return { name, count: sl.length, pipeline: sl.reduce((s, l) => s + (l.budgetMax ?? l.budgetMin ?? 0), 0) }
+        return { name, count: sl.length, pipeline: sl.reduce((s, l) => s + leadVal(l), 0) }
       }).filter(s => s.count > 0)
     }
     if (tab === 'Source') {
@@ -405,20 +420,21 @@ function FunnelCard({ leads }: { leads: CRMLead[] }) {
       leads.forEach(l => {
         const s = sourceLabel(l.sourcePortal)
         if (!m[s]) m[s] = { count: 0, pipeline: 0 }
-        m[s].count++; m[s].pipeline += l.budgetMax ?? l.budgetMin ?? 0
+        m[s].count++; m[s].pipeline += leadVal(l)
       })
       return Object.entries(m).sort((a, b) => b[1].count - a[1].count).slice(0, 5).map(([name, v]) => ({ name, ...v }))
     }
+    // Value = estimated deal/contract value tiers (service-selling)
     const buckets = [
-      { name: '< ₹50 L',      filter: (l: CRMLead) => (l.budgetMax ?? 0) < 5_000_000 },
-      { name: '₹50 L – 1 Cr', filter: (l: CRMLead) => { const b = l.budgetMax ?? 0; return b >= 5_000_000 && b < 10_000_000 } },
-      { name: '₹1 – 2 Cr',    filter: (l: CRMLead) => { const b = l.budgetMax ?? 0; return b >= 10_000_000 && b < 20_000_000 } },
-      { name: '₹2 – 5 Cr',    filter: (l: CRMLead) => { const b = l.budgetMax ?? 0; return b >= 20_000_000 && b < 50_000_000 } },
-      { name: '₹5 Cr +',      filter: (l: CRMLead) => (l.budgetMax ?? 0) >= 50_000_000 },
+      { name: 'Unvalued', filter: (l: CRMLead) => leadVal(l) <= 0 },
+      { name: '< ₹1 L',   filter: (l: CRMLead) => { const v = leadVal(l); return v > 0 && v < 100_000 } },
+      { name: '₹1–5 L',   filter: (l: CRMLead) => { const v = leadVal(l); return v >= 100_000 && v < 500_000 } },
+      { name: '₹5–10 L',  filter: (l: CRMLead) => { const v = leadVal(l); return v >= 500_000 && v < 1_000_000 } },
+      { name: '₹10 L +',  filter: (l: CRMLead) => leadVal(l) >= 1_000_000 },
     ]
     return buckets.map(b => {
       const sl = leads.filter(b.filter)
-      return { name: b.name, count: sl.length, pipeline: sl.reduce((s, l) => s + (l.budgetMax ?? l.budgetMin ?? 0), 0) }
+      return { name: b.name, count: sl.length, pipeline: sl.reduce((s, l) => s + leadVal(l), 0) }
     }).filter(s => s.count > 0)
   }, [leads, tab])
 
@@ -430,7 +446,7 @@ function FunnelCard({ leads }: { leads: CRMLead[] }) {
         <CardTitle>Pipeline funnel</CardTitle>
         <div style={{ flex: 1 }} />
         <div style={{ display: 'flex', gap: 2, background: '#f1f3f9', border: '1px solid #e5e8f1', borderRadius: 9, padding: 3 }}>
-          {(['Status','Source','Budget'] as FunnelTab[]).map(t => (
+          {(['Status','Source','Value'] as FunnelTab[]).map(t => (
             <button key={t} onClick={() => setTab(t)}
               style={{ border: 0, cursor: 'pointer', padding: '5px 11px', borderRadius: 7, fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11, fontWeight: 600, background: tab === t ? '#fff' : 'transparent', color: tab === t ? TEXT : LABEL, boxShadow: tab === t ? '0 1px 3px rgba(15,23,41,.1)' : 'none' }}>
               {t}
@@ -582,7 +598,7 @@ function TopLocations({ leads }: { leads: CRMLead[] }) {
       if (!city) return
       if (!counts[city]) counts[city] = { count: 0, budget: 0 }
       counts[city].count++
-      counts[city].budget += l.budgetMax ?? l.budgetMin ?? 0
+      counts[city].budget += leadVal(l)
     })
     const sorted = Object.entries(counts)
       .sort((a, b) => b[1].count - a[1].count)
@@ -663,7 +679,7 @@ function HotLeadsTable({ leads }: { leads: CRMLead[] }) {
         const score = getScore(lead)
         const stage = lead.status ?? 'New'
         const tone  = STAGE_TONE[stage] ?? ['#f1f3f9','#3c4459']
-        const budget = lead.budgetMax ?? lead.budgetMin ?? 0
+        const budget = leadVal(lead)
         const scoreColor = score >= 85 ? RED_C : score >= 75 ? AMBER : BLUE
 
         return (
@@ -813,7 +829,7 @@ function ActionQueue({ leads, escalatedCount }: { leads: CRMLead[]; escalatedCou
     const open = leads.filter(l => l.status !== 'Closed' && l.status !== 'Disqualified')
     return ACTION_BUCKETS.map(b => {
       const items = open.filter(b.filter)
-      return { ...b, count: items.length, pipe: items.reduce((s, l) => s + (l.budgetMax ?? l.budgetMin ?? 0), 0) }
+      return { ...b, count: items.length, pipe: items.reduce((s, l) => s + (leadVal(l)), 0) }
     })
   }, [leads])
 
@@ -899,7 +915,7 @@ export default function DashboardPage() {
     const total  = leads.length
     const hot    = leads.filter(l => getScore(l) >= 70).length
     const thisWk = leads.filter(l => now - new Date(l.createdAt).getTime() < week).length
-    const pipe   = leads.reduce((s, l) => s + (l.budgetMax ?? 0), 0)
+    const pipe   = leads.reduce((s, l) => s + leadVal(l), 0)
     const closed = leads.filter(l => l.status === 'Closed').length
     return { total, hot, thisWk, pipe, closed }
   }, [leads])
@@ -966,7 +982,7 @@ export default function DashboardPage() {
                   <span style={{ width: 7, height: 7, borderRadius: '50%', background: AMBER, display: 'block' }} />
                   <div>
                     <div style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11.5, fontWeight: 600, color: TEXT }}>{getName(topPriority)}</div>
-                    <div style={{ fontFamily: MONO, fontSize: 10, color: LABEL }}>{getScore(topPriority)} score · {formatPipeline(topPriority.budgetMax ?? topPriority.budgetMin ?? 0)}</div>
+                    <div style={{ fontFamily: MONO, fontSize: 10, color: LABEL }}>{getScore(topPriority)} score · {formatPipeline(leadVal(topPriority))}</div>
                   </div>
                   <span style={{ marginLeft: 4, fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 10.5, fontWeight: 600, color: BLUE }}>Call →</span>
                 </div>

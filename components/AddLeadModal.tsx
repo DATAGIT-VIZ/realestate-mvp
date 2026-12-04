@@ -82,6 +82,7 @@ export function AddLeadModal({ onClose, onSuccess }: Props) {
           timeline:     byCore.timeline || undefined,
           budgetMin:    budget.min ?? undefined,
           budgetMax:    budget.max ?? undefined,
+          dealValue:    byCore.dealValue ? Number(String(byCore.dealValue).replace(/[^\d.]/g, '')) || undefined : undefined,
           industry,
           customFields,
           status: 'New',

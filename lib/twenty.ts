@@ -63,6 +63,11 @@ export type CRMLead = {
   escalated: boolean
   industry?: string | null
   customFields?: Record<string, unknown>
+  dealValue?: number | null
+  gapDays?: number | null
+  decayFlagged?: boolean
+  followUpDate?: string | null
+  lastContactAt?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -84,6 +89,9 @@ export type CRMLeadInput = {
   status?: string
   localities?: string[]
   intentScore?: number
+  industry?: string
+  dealValue?: number
+  customFields?: Record<string, unknown>
 }
 
 export type CRMActivity = {

@@ -153,6 +153,7 @@ CREATE TABLE IF NOT EXISTS leads (
   -- Multi-niche support (real estate / hospitality / D2C)
   custom_fields      JSONB   NOT NULL DEFAULT '{}',  -- unmapped import columns, preserved verbatim
   industry           TEXT,                           -- 'Real Estate' | 'Hospitality' | 'D2C' | ...
+  deal_value         NUMERIC,                          -- estimated service deal/contract value (₹)
 
   -- Gap / cold engine + Hold (LIFECYCLE_SPEC + GAP_ENGINE_SPEC)
   last_contact_at      TIMESTAMPTZ,

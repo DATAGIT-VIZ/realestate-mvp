@@ -26,6 +26,8 @@ function rowToLead(r: Record<string, unknown>): CRMLead & { assignedTo: string |
     sourceDetail:  buildSourceDetail(r.client_type as string, r.portal_lead_id as string),
     budgetMin:    (r.budget_min as number) ?? null,
     budgetMax:    (r.budget_max as number) ?? null,
+    dealValue:    (r.deal_value as number) ?? null,
+    industry:     (r.industry as string) ?? null,
     propertyType: (r.property_type as string) ? [(r.property_type as string)] : null,
     timeline:     (r.timeline as string) ?? null,
     localities:               (r.locations as string[]) ?? null,
@@ -139,7 +141,7 @@ export async function GET(req: NextRequest) {
   // ── Leads ──────────────────────────────────────────────────────────────────
   let leadsQ = sb
     .from('leads')
-    .select('id, name, phone, email, city, intent_score, status, cs_id, source, client_type, portal_lead_id, property_type, locations, budget_min, budget_max, timeline, failed_contact_attempts, escalated, assigned_to, created_at, updated_at')
+    .select('id, name, phone, email, city, intent_score, status, cs_id, source, client_type, portal_lead_id, property_type, locations, budget_min, budget_max, deal_value, industry, timeline, failed_contact_attempts, escalated, assigned_to, created_at, updated_at')
     .order('created_at', { ascending: false })
     .limit(LEADS_CAP + 1)
 

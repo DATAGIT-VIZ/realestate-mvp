@@ -107,7 +107,7 @@ const SORT_LABELS: Record<SortBy, string> = {
 
 const displayName = (l: CRMLead) => `${l.name?.firstName ?? ''} ${l.name?.lastName ?? ''}`.trim() || 'Unnamed'
 const getInitials = (l: CRMLead) => ((l.name?.firstName?.[0] ?? '') + (l.name?.lastName?.[0] ?? '')).toUpperCase() || '?'
-const dealValue   = (l: CRMLead) => l.budgetMax ?? l.budgetMin ?? 0
+const dealValue   = (l: CRMLead) => l.dealValue ?? l.budgetMax ?? l.budgetMin ?? 0
 const pct         = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0)
 function phone10(l: CRMLead): string | null {
   const d = (l.phones?.primaryPhoneNumber ?? '').replace(/\D/g, '')
