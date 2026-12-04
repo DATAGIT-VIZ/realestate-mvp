@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { getAdminClient } from '@/lib/supabase-admin'
+import { getVisibleAgentIds } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
 
 // GET /api/settings/export?what=leads | activities
-// Downloads the signed-in user's own leads, or the activity logged on them, as a CSV file.
-// Same rule as /api/crm/leads: own leads only (agent_id), and the dev bypass user exports everything.
+// Downloads the visible leads (own + team members' for an owner), or the activity
+// logged on them, as a CSV file. The dev bypass user exports everything.
 
-const DEV_AGENT = '00000000-0000-0000-0000-000000000001'
 const PAGE = 1000
 const MAX_ROWS = 100_000
 
@@ -40,18 +40,18 @@ export async function GET(req: NextRequest) {
 
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ error: 'DB not configured' }, { status: 503 })
-  const isDevBypass = userId === DEV_AGENT
+  const agentIds = await getVisibleAgentIds(sb, userId)
 
   try {
     const page = (from: number) => {
       if (what === 'leads') {
         const q = sb.from('leads').select('*')
           .order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, from + PAGE - 1)
-        return isDevBypass ? q : q.eq('agent_id', userId!)
+        return agentIds === null ? q : q.in('agent_id', agentIds)
       }
       const q = sb.from('lead_activities').select('id, lead_id, activity_type, activity_data, created_at, leads!inner ( agent_id, name, cs_id )')
         .order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, from + PAGE - 1)
-      return isDevBypass ? q : q.eq('leads.agent_id', userId!)
+      return agentIds === null ? q : q.in('leads.agent_id', agentIds)
     }
     const rows: Row[] = []
     for (let from = 0; from < MAX_ROWS; from += PAGE) {

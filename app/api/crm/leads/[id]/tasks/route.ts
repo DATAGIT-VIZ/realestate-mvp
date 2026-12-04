@@ -1,15 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { getAdminClient } from '@/lib/supabase-admin'
+import { requireAuth } from '@/lib/auth'
+import { DEV_AGENT } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
+
+// Only the lead's own agent can see/change its tasks (dev bypass skips the check).
+async function ownsLead(sb: SupabaseClient, leadId: string, userId: string): Promise<boolean> {
+  if (userId === DEV_AGENT) return true
+  const { data } = await sb.from('leads').select('id').eq('id', leadId).eq('agent_id', userId).maybeSingle()
+  return !!data
+}
 
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const { userId, response } = await requireAuth()
+  if (response) return response
+
   const { id } = await params
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ error: 'DB not configured' }, { status: 503 })
+  if (!(await ownsLead(sb, id, userId!))) return NextResponse.json({ error: 'Lead not found' }, { status: 404 })
 
   const { data, error } = await sb
     .from('lead_tasks')
@@ -25,9 +39,13 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  const { userId, response } = await requireAuth()
+  if (response) return response
+
   const { id } = await params
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ error: 'DB not configured' }, { status: 503 })
+  if (!(await ownsLead(sb, id, userId!))) return NextResponse.json({ error: 'Lead not found' }, { status: 404 })
 
   const body = await req.json()
   const { title, task_type, due_date, priority, notes, assigned_to } = body

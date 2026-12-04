@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { calcLeadScore } from '@/lib/twenty'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { requireAuth } from '@/lib/auth'
+import { getMyWorkspaceId, DEV_AGENT } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
-
-const DEV_AGENT = '00000000-0000-0000-0000-000000000001'
 const SYNC_LIMIT = 1000   // rows — above this we process async
 
 // ─── Normalisation helpers ────────────────────────────────────────────────────
@@ -48,6 +47,7 @@ interface ImportDefaults {
   source?: string
   assigned_to?: string
   tags?: string[]
+  industry?: string
 }
 type DedupStrategy = 'skip' | 'overwrite' | 'merge'
 
@@ -68,8 +68,12 @@ async function processRows(
   agentId: string | null,
   batchId: string,
   isDevBypass: boolean,
+  workspaceId: string | null,
 ): Promise<ProcessResult> {
   const result: ProcessResult = { inserted: 0, skipped: 0, merged: 0, failed: 0, errors: [] }
+
+  // Headers mapped to a standard field — everything else becomes custom_fields.
+  const mappedHeaders = new Set(Object.values(mapping).filter(Boolean))
 
   // Pre-fetch existing phones for dedup
   const rawPhones = rows
@@ -102,32 +106,38 @@ async function processRows(
 
     const rawName  = String(row[mapping.name]  ?? '').trim()
     const rawPhone = String(row[mapping.phone] ?? '').trim()
+    const email    = normalizeEmail(String(row[mapping.email] ?? ''))
 
     if (!rawName) {
       result.errors.push({ row: rowN, column: 'name',  reason: 'Missing name' })
       result.failed++; continue
     }
-    if (!rawPhone) {
-      result.errors.push({ row: rowN, column: 'phone', reason: 'Missing phone' })
+
+    // Phone is optional — a row is valid with a phone OR an email.
+    let phone = ''
+    if (rawPhone) {
+      phone = normalizePhone(rawPhone)
+      if (!phone) {
+        result.errors.push({ row: rowN, column: 'phone', reason: `Invalid phone: "${rawPhone}"` })
+        result.failed++; continue
+      }
+    }
+    if (!phone && !email) {
+      result.errors.push({ row: rowN, column: 'phone', reason: 'Need a phone or an email' })
       result.failed++; continue
     }
 
-    const phone = normalizePhone(rawPhone)
-    if (!phone) {
-      result.errors.push({ row: rowN, column: 'phone', reason: `Invalid phone: "${rawPhone}"` })
-      result.failed++; continue
+    // Intra-file dedup (by phone when present)
+    if (phone) {
+      if (seenInFile.has(phone)) {
+        result.errors.push({ row: rowN, column: 'phone', reason: `Duplicate in file: ${phone}` })
+        result.skipped++; continue
+      }
+      seenInFile.add(phone)
     }
-
-    // Intra-file dedup
-    if (seenInFile.has(phone)) {
-      result.errors.push({ row: rowN, column: 'phone', reason: `Duplicate in file: ${phone}` })
-      result.skipped++; continue
-    }
-    seenInFile.add(phone)
 
     const name       = toTitleCase(rawName)
     const parts      = name.split(/\s+/)
-    const email      = normalizeEmail(String(row[mapping.email] ?? ''))
     const city       = toTitleCase(String(row[mapping.city] ?? ''))
     const source     = String(row[mapping.source] ?? defaults.source ?? 'Import')
     const propType   = String(row[mapping.property_type] ?? '').trim()
@@ -136,6 +146,15 @@ async function processRows(
     const timeline   = String(row[mapping.timeline] ?? '').trim()
     const notes      = String(row[mapping.notes] ?? '').trim()
     const tags       = [...(defaults.tags ?? []), ...(notes ? ['has-notes'] : [])]
+
+    // Preserve every unmapped source column verbatim.
+    const customFields: Record<string, string> = {}
+    for (const [k, v] of Object.entries(row)) {
+      if (mappedHeaders.has(k)) continue
+      const val = String(v ?? '').trim()
+      if (val) customFields[k] = val
+    }
+    if (notes) customFields['Notes'] = notes
 
     const score = calcLeadScore({ firstName: parts[0], lastName: parts.slice(1).join(' '), phone, email: email || undefined, budgetMin: budgetMin ?? undefined, budgetMax: budgetMax ?? undefined, timeline: timeline || undefined, sourcePortal: source })
 
@@ -164,7 +183,8 @@ async function processRows(
       }
     } else {
       toInsert.push({
-        agent_id: agentId, name, phone,
+        agent_id: agentId, workspace_id: workspaceId, name,
+        phone:         phone      || null,
         email:         email      || null,
         city:          city       || null,
         source,
@@ -176,6 +196,8 @@ async function processRows(
         status:        'New',
         locations:     [],
         tags,
+        industry:      defaults.industry ?? null,
+        custom_fields: customFields,
         import_batch_id: batchId,
         assigned_to:   defaults.assigned_to ?? null,
         assigned_at:   defaults.assigned_to ? new Date().toISOString() : null,
@@ -227,6 +249,7 @@ export async function POST(req: NextRequest) {
 
   const isDevBypass = userId === DEV_AGENT
   const agentId     = isDevBypass ? null : userId
+  const workspaceId = await getMyWorkspaceId(sb, userId)
 
   try {
     const body = await req.json() as {
@@ -259,7 +282,7 @@ export async function POST(req: NextRequest) {
 
     if (batchErr || !batch) {
       // Fallback: process without batch tracking if table doesn't exist yet
-      const r = await processRows(sb, rows, mapping, defaults, strategy, agentId, 'no-batch', isDevBypass)
+      const r = await processRows(sb, rows, mapping, defaults, strategy, agentId, 'no-batch', isDevBypass, workspaceId)
       return NextResponse.json({ batchId: null, sync: true, ...r, message: `Imported ${r.inserted} leads. ${r.skipped} skipped. ${r.failed} failed.` })
     }
 
@@ -267,7 +290,7 @@ export async function POST(req: NextRequest) {
 
     if (rows.length <= SYNC_LIMIT) {
       // Synchronous path
-      const r = await processRows(sb, rows, mapping, defaults, strategy, agentId, batchId, isDevBypass)
+      const r = await processRows(sb, rows, mapping, defaults, strategy, agentId, batchId, isDevBypass, workspaceId)
       await sb.from('import_batches').update({
         status:       r.failed === rows.length ? 'failed' : 'done',
         inserted:     r.inserted,
@@ -293,7 +316,7 @@ export async function POST(req: NextRequest) {
     // Async path — return batchId immediately, process in background
     setImmediate(async () => {
       try {
-        const r = await processRows(sb, rows, mapping, defaults, strategy, agentId, batchId, isDevBypass)
+        const r = await processRows(sb, rows, mapping, defaults, strategy, agentId, batchId, isDevBypass, workspaceId)
         await sb.from('import_batches').update({
           status:       r.failed === rows.length ? 'failed' : 'done',
           inserted:     r.inserted,

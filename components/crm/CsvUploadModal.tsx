@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react'
 import Papa from 'papaparse'
+import * as XLSX from 'xlsx'
 import {
   X,
   UploadSimple,
@@ -20,6 +21,7 @@ import {
   Check,
 } from '@phosphor-icons/react'
 import { type PreviewRow, type PreviewStats } from '@/lib/lead-import'
+import { getNicheFields, NICHES, type FieldDef } from '@/lib/niches'
 
 // ─── Design tokens — cobalt ───────────────────────────────────────────────────
 const PANEL       = '#FFFFFF'
@@ -43,8 +45,9 @@ export interface ImportSuccessPayload {
 type Step          = 'upload' | 'mapping' | 'analyzing' | 'preview' | 'importing' | 'done'
 type DedupStrategy = 'skip' | 'overwrite'
 type Filter        = 'all' | 'new' | 'duplicate' | 'error'
-type InternalField = 'name' | 'phone' | 'email' | 'source' | 'city' | 'budget' | 'propertyType' | 'timeline' | 'notes'
-type FieldMap      = Record<InternalField, string>
+// core-column mapping (coreColumn → source header); custom mapping (canonical key → source header)
+type FieldMap  = Record<string, string>
+type CustomMap = Record<string, string>
 
 interface Props {
   onClose:   () => void
@@ -61,52 +64,25 @@ interface HistoryBatch {
   created_at: string
 }
 
-// ─── Column mapping config ─────────────────────────────────────────────────────
+// ─── Column auto-detection (niche-aware) ───────────────────────────────────────
 
-const FIELD_CONFIG: { key: InternalField; label: string; required: boolean }[] = [
-  { key: 'name',         label: 'Client Name',     required: true  },
-  { key: 'phone',        label: 'Phone',            required: true  },
-  { key: 'email',        label: 'Email',            required: false },
-  { key: 'source',       label: 'Lead Source',      required: false },
-  { key: 'city',         label: 'Location / City',  required: false },
-  { key: 'budget',       label: 'Budget',           required: false },
-  { key: 'propertyType', label: 'Property Type',    required: false },
-  { key: 'timeline',     label: 'Timeline',         required: false },
-  { key: 'notes',        label: 'Notes',            required: false },
-]
+// Niche presets stamped on every lead in the import. Free text ("Other") allowed.
+const INDUSTRY_PRESETS = NICHES
 
-const CANONICAL: Record<InternalField, string> = {
-  name:         'Client Name',
-  phone:        'Phone',
-  email:        'Email',
-  source:       'Lead Source',
-  city:         'Location',
-  budget:       'Budget',
-  propertyType: 'Property Type',
-  timeline:     'Timeline',
-  notes:        'Notes',
-}
-
-const AUTO_MAP: Record<InternalField, string[]> = {
-  name:         ['client name', 'buyer name', 'lead name', 'full name', 'full_name', 'name', 'customer name', 'contact name', 'consumer name', 'lead_name'],
-  phone:        ['phone', 'mobile', 'contact no', 'contact no.', 'phone number', 'phone_number', 'mobile no', 'mobile number', 'cell', 'contact', 'phone no', 'ph no'],
-  email:        ['email', 'email address', 'email id', 'e-mail', 'emailaddress', 'email_id', 'email_address'],
-  source:       ['lead source', 'source', 'portal', 'channel', 'utm_source', 'medium', 'lead_source'],
-  city:         ['city', 'location', 'area', 'locality', 'preferred location', 'preferred city', 'location preference', 'preferred_location'],
-  budget:       ['budget', 'budget range', 'price range', 'price', 'amount', 'property budget', 'budget_range'],
-  propertyType: ['property type', 'unit type', 'requirement', 'bhk type', 'flat type', 'property_type', 'config', 'configuration', 'unit_type', 'bhk', 'type'],
-  timeline:     ['timeline', 'when to buy', 'purchase timeline', 'time frame', 'purchase time', 'possession timeline'],
-  notes:        ['notes', 'remarks', 'comments', 'additional info', 'message', 'description', 'note', 'remark'],
-}
-
-function autoDetect(headers: string[]): FieldMap {
-  const lc     = headers.map(h => h.trim().toLowerCase())
-  const result: FieldMap = { name: '', phone: '', email: '', source: '', city: '', budget: '', propertyType: '', timeline: '', notes: '' }
-  for (const { key } of FIELD_CONFIG) {
-    const match = AUTO_MAP[key].find(p => lc.includes(p))
-    if (match) result[key] = headers[lc.indexOf(match)]
+/** Auto-map a niche's fields to source headers. Returns separate core + custom maps. */
+function autoDetectForNiche(headers: string[], fields: FieldDef[]): { core: FieldMap; custom: CustomMap } {
+  const lc = headers.map(h => h.trim().toLowerCase())
+  const core: FieldMap = {}
+  const custom: CustomMap = {}
+  for (const f of fields) {
+    const hints = [f.label.toLowerCase(), f.key.toLowerCase().replace(/_/g, ' '), ...(f.aliases ?? [])]
+    let idx = -1
+    for (const h of hints) { const i = lc.indexOf(h); if (i >= 0) { idx = i; break } }
+    if (idx < 0) continue
+    if (f.storage === 'core' && f.coreColumn) core[f.coreColumn] = headers[idx]
+    else if (f.storage === 'custom')          custom[f.key]       = headers[idx]
   }
-  return result
+  return { core, custom }
 }
 
 function detectPortal(headers: string[]): string | null {
@@ -116,16 +92,6 @@ function detectPortal(headers: string[]): string | null {
   if (joined.includes('consumer name'))                               return 'Housing.com'
   if (joined.includes('contact no'))                                  return 'MagicBricks'
   return null
-}
-
-function applyMapping(rows: Record<string, string>[], map: FieldMap): Record<string, string>[] {
-  return rows.map(row => {
-    const out: Record<string, string> = {}
-    for (const { key } of FIELD_CONFIG) {
-      if (map[key]) out[CANONICAL[key]] = row[map[key]]?.trim() ?? ''
-    }
-    return out
-  })
 }
 
 // ─── Shared UI atoms ──────────────────────────────────────────────────────────
@@ -164,8 +130,10 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
   // Pre-mapping
   const [csvHeaders, setCsvHeaders]         = useState<string[]>([])
   const [rawParsed, setRawParsed]           = useState<Record<string, string>[]>([])
-  const [fieldMap, setFieldMap]             = useState<FieldMap>({ name: '', phone: '', email: '', source: '', city: '', budget: '', propertyType: '', timeline: '', notes: '' })
+  const [fieldMap, setFieldMap]             = useState<FieldMap>({})
+  const [customMap, setCustomMap]           = useState<CustomMap>({})
   const [detectedPortal, setDetectedPortal] = useState<string | null>(null)
+  const [industry, setIndustry]             = useState<string>('Real Estate')
 
   // Post-mapping
   const [rawRows, setRawRows]           = useState<Record<string, string>[]>([])
@@ -192,43 +160,74 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
   const PAGE_SIZE = 50
 
   // ── Parse ────────────────────────────────────────────────────────────────────
+  const applyAutoDetect = useCallback((headers: string[], ind: string) => {
+    const { core, custom } = autoDetectForNiche(headers, getNicheFields(ind))
+    setFieldMap(core)
+    setCustomMap(custom)
+  }, [])
+
+  const onParsed = useCallback((headers: string[], rows: Record<string, string>[]) => {
+    setCsvHeaders(headers)
+    setRawParsed(rows)
+    setDetectedPortal(detectPortal(headers))
+    applyAutoDetect(headers, industry)
+    setStep('mapping')
+  }, [industry, applyAutoDetect])
+
   const parseFile = useCallback((file: File) => {
     setFileName(file.name)
     setApiError(null)
+    const isExcel = /\.xlsx?$/i.test(file.name)
+
+    if (isExcel) {
+      // Excel (.xlsx / .xls) — parse the first sheet with SheetJS, keep the shape
+      // identical to the CSV path (array of {header: value} string records).
+      file.arrayBuffer().then(buf => {
+        try {
+          const wb    = XLSX.read(buf, { type: 'array' })
+          const sheet = wb.Sheets[wb.SheetNames[0]]
+          const rows  = XLSX.utils.sheet_to_json<Record<string, string>>(sheet, { defval: '', raw: false })
+          const headers = rows.length ? Object.keys(rows[0]) : []
+          if (!headers.length) { setApiError('That sheet has no rows or no header row.'); return }
+          onParsed(headers, rows)
+        } catch {
+          setApiError('Could not read that Excel file. Try re-saving it, or export as CSV.')
+        }
+      })
+      return
+    }
+
     Papa.parse<Record<string, string>>(file, {
       header: true,
       skipEmptyLines: true,
-      complete: (res) => {
-        const headers = res.meta.fields ?? []
-        setCsvHeaders(headers)
-        setRawParsed(res.data)
-        setDetectedPortal(detectPortal(headers))
-        setFieldMap(autoDetect(headers))
-        setStep('mapping')
-      },
+      complete: (res) => onParsed(res.meta.fields ?? [], res.data),
     })
-  }, [])
+  }, [onParsed])
 
   const handleDrop       = (e: React.DragEvent) => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files[0]; if (f) parseFile(f) }
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) parseFile(f); e.target.value = '' }
 
   // ── Mapping → preview ────────────────────────────────────────────────────────
   const handleProceedMapping = useCallback(async () => {
-    const missing = FIELD_CONFIG.filter(f => f.required && !fieldMap[f.key])
-    if (missing.length > 0) {
-      setApiError(`Required fields not mapped: ${missing.map(f => f.label).join(', ')}`)
+    if (!fieldMap.name) {
+      setApiError('Map the Name column to continue.')
+      return
+    }
+    if (!fieldMap.phone && !fieldMap.email) {
+      setApiError('Map at least a Phone or an Email column.')
       return
     }
     setApiError(null)
-    const normalised = applyMapping(rawParsed, fieldMap)
-    setRawRows(normalised)
+    // Send RAW rows + the mapping — the server extracts standard fields and
+    // preserves every unmapped column in custom_fields.
+    setRawRows(rawParsed)
     setStep('analyzing')
 
     try {
       const res  = await fetch('/api/crm/leads/import/preview', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ rows: normalised }),
+        body:    JSON.stringify({ rows: rawParsed, mapping: fieldMap, customMapping: customMap }),
       })
       const json = await res.json()
       if (json.error) throw new Error(json.error)
@@ -241,7 +240,7 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
       setApiError(e instanceof Error ? e.message : 'Preview failed')
       setStep('mapping')
     }
-  }, [rawParsed, fieldMap])
+  }, [rawParsed, fieldMap, customMap])
 
   // ── Commit ───────────────────────────────────────────────────────────────────
   const handleCommit = async () => {
@@ -251,7 +250,7 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
       const res  = await fetch('/api/crm/leads/import/commit', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ rows: rawRows, dedupStrategy: dedup }),
+        body:    JSON.stringify({ rows: rawRows, mapping: fieldMap, customMapping: customMap, industry, dedupStrategy: dedup }),
       })
       const json = await res.json()
       if (json.error) throw new Error(json.error)
@@ -323,30 +322,36 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
   const pageRows   = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
   const totalPages = Math.ceil(filtered.length / PAGE_SIZE)
   const willImport = (stats?.new ?? 0) + (dedup === 'overwrite' ? (stats?.duplicates ?? 0) : 0)
-  const mappedCount = FIELD_CONFIG.filter(f => fieldMap[f.key]).length
+  const nicheFields = getNicheFields(industry)
+  const mappedCount = nicheFields.filter(f => f.storage === 'core' ? !!fieldMap[f.coreColumn!] : !!customMap[f.key]).length
 
   const startEdit = (row: PreviewRow) => {
     setEditingRowIdx(row.rowIndex)
-    setEditName(row.raw['Client Name'] ?? row.parsed.name ?? '')
-    setEditPhone(row.raw['Phone'] ?? row.parsed.phone ?? '')
+    setEditName(row.parsed.name ?? '')
+    setEditPhone(row.parsed.phone ?? '')
   }
 
   const saveEdit = (rowIndex: number) => {
     const name  = editName.trim()
     const phone = editPhone.trim()
-    setRawRows(prev => prev.map((r, i) =>
-      i === rowIndex - 1 ? { ...r, 'Client Name': name, 'Phone': phone } : r
-    ))
+    const nameHeader  = fieldMap.name
+    const phoneHeader = fieldMap.phone
+    // rowIndex is (array index + 2): header row + 1-indexed
+    setRawRows(prev => prev.map((r, i) => {
+      if (i !== rowIndex - 2) return r
+      const next = { ...r }
+      if (nameHeader)  next[nameHeader]  = name
+      if (phoneHeader) next[phoneHeader] = phone
+      return next
+    }))
     setPreviewRows(prev => prev.map(r => {
       if (r.rowIndex !== rowIndex) return r
-      const hasPhone  = !!phone
-      const newErrors = hasPhone ? [] : ['Phone number is required']
+      const valid = !!name && (!!phone || !!r.parsed.email)
       return {
         ...r,
-        raw:    { ...r.raw, 'Client Name': name, 'Phone': phone },
-        parsed: { ...r.parsed, name, phone: hasPhone ? phone : null },
-        errors: newErrors,
-        status: hasPhone && name ? 'new' : 'error',
+        parsed: { ...r.parsed, name, phone: phone || null },
+        errors: valid ? [] : ['Need a name and a phone or email'],
+        status: valid ? 'new' : 'error',
       }
     }))
     setEditingRowIdx(null)
@@ -410,10 +415,10 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
               style={{ border: `2px dashed ${dragOver ? PRIMARY : BORDER}`, borderRadius: 4, padding: '44px 24px', textAlign: 'center', background: dragOver ? PRIMARY_DIM : BG, cursor: 'pointer', transition: 'all 0.15s' }}
             >
               <UploadSimple weight="light" size={36} color={dragOver ? PRIMARY : LABEL} style={{ margin: '0 auto 12px', display: 'block' }} />
-              <p style={{ fontSize: 14, fontWeight: 600, color: TEXT, margin: '0 0 4px' }}>Drop CSV here or click to browse</p>
-              <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>Any portal export works — you'll map columns in the next step</p>
+              <p style={{ fontSize: 14, fontWeight: 600, color: TEXT, margin: '0 0 4px' }}>Drop a CSV or Excel file here, or click to browse</p>
+              <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>Any sheet works (.csv, .xlsx, .xls) — you'll map columns next; unmapped columns are kept as custom fields</p>
             </div>
-            <input ref={fileRef} type="file" accept=".csv" onChange={handleFileChange} style={{ display: 'none' }} />
+            <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" onChange={handleFileChange} style={{ display: 'none' }} />
 
             <div style={{ marginTop: 14, padding: '12px 14px', background: BG, border: `1px solid ${BORDER}`, borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <div style={{ minWidth: 0 }}>
@@ -494,21 +499,48 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
             )}
 
             <p style={{ fontSize: 12, color: MUTED, margin: '0 0 12px' }}>
-              Match each Vya Pulse field to a column in <strong style={{ color: TEXT }}>{fileName}</strong>.
+              Match each field to a column in <strong style={{ color: TEXT }}>{fileName}</strong>. Map Name and a Phone or Email; everything else is optional and any column you leave unmapped is saved as a custom field.
             </p>
 
+            {/* Industry / niche — stamped on every lead in this import */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: TEXT, width: 130, flexShrink: 0 }}>Industry / niche</span>
+              <select
+                value={(INDUSTRY_PRESETS as readonly string[]).includes(industry) ? industry : 'Other'}
+                onChange={e => { const v = e.target.value === 'Other' ? '' : e.target.value; setIndustry(v); applyAutoDetect(csvHeaders, v) }}
+                style={{ flex: 1, padding: '6px 8px', border: `1px solid ${BORDER}`, borderRadius: 4, fontSize: 12, color: TEXT, background: '#fff', cursor: 'pointer', outline: 'none' }}
+              >
+                {INDUSTRY_PRESETS.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+              {!(INDUSTRY_PRESETS as readonly string[]).includes(industry) && (
+                <input
+                  autoFocus
+                  value={industry}
+                  onChange={e => setIndustry(e.target.value)}
+                  placeholder="Name your niche"
+                  style={{ flex: 1, padding: '6px 8px', border: `1px solid ${BORDER}`, borderRadius: 4, fontSize: 12, color: TEXT, outline: 'none' }}
+                />
+              )}
+            </div>
+
             <div style={{ border: `1px solid ${BORDER}`, borderRadius: 4, overflow: 'hidden' }}>
-              {FIELD_CONFIG.map((field, i) => {
-                const mapped = !!fieldMap[field.key]
+              {nicheFields.map((field, i) => {
+                const isCore = field.storage === 'core' && !!field.coreColumn
+                const mapKey = isCore ? field.coreColumn! : field.key
+                const value  = (isCore ? fieldMap[mapKey] : customMap[mapKey]) ?? ''
+                const mapped = !!value
+                const setVal = (v: string) => isCore
+                  ? setFieldMap(m => ({ ...m, [mapKey]: v }))
+                  : setCustomMap(m => ({ ...m, [mapKey]: v }))
                 return (
-                  <div key={field.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: i < FIELD_CONFIG.length - 1 ? `1px solid ${BORDER}` : 'none', background: i % 2 === 0 ? 'transparent' : BG }}>
-                    <div style={{ width: 130, flexShrink: 0 }}>
+                  <div key={field.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: i < nicheFields.length - 1 ? `1px solid ${BORDER}` : 'none', background: i % 2 === 0 ? 'transparent' : BG }}>
+                    <div style={{ width: 150, flexShrink: 0 }}>
                       <span style={{ fontSize: 12, fontWeight: 600, color: TEXT }}>{field.label}</span>
                       {field.required && <span style={{ fontSize: 10, color: DANGER, marginLeft: 3 }}>*</span>}
                     </div>
                     <select
-                      value={fieldMap[field.key]}
-                      onChange={e => setFieldMap(m => ({ ...m, [field.key]: e.target.value }))}
+                      value={value}
+                      onChange={e => setVal(e.target.value)}
                       style={{ flex: 1, padding: '6px 8px', border: `1px solid ${mapped ? 'rgba(29,78,216,0.28)' : BORDER}`, borderRadius: 4, fontSize: 12, color: mapped ? TEXT : LABEL, background: mapped ? PRIMARY_DIM : '#fff', cursor: 'pointer', outline: 'none' }}
                     >
                       <option value="">— skip —</option>
@@ -523,7 +555,8 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
             </div>
 
             <div style={{ marginTop: 10, padding: '8px 12px', background: BG, border: `1px solid ${BORDER}`, borderRadius: 4 }}>
-              <span style={{ fontSize: 11, color: MUTED }}>{mappedCount} of {FIELD_CONFIG.length} fields mapped</span>
+              <span style={{ fontSize: 11, color: MUTED }}>{mappedCount} of {nicheFields.length} fields mapped</span>
+              <span style={{ fontSize: 11, color: LABEL }}> · unmapped columns are kept as custom fields</span>
               {csvHeaders.length > 0 && <span style={{ fontSize: 11, color: LABEL }}> · {csvHeaders.length} columns · {rawParsed.length.toLocaleString()} rows</span>}
             </div>
 
@@ -600,7 +633,7 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead style={{ position: 'sticky', top: 0, background: BG, zIndex: 1 }}>
                   <tr>
-                    {['Row', 'Client Name', 'Phone', 'Lead Source', 'Budget', 'Status / Issue', ''].map(h => (
+                    {['Row', 'Name', 'Phone / Email', 'Source', 'Budget', 'Status / Issue', ''].map(h => (
                       <th key={h} style={{ padding: '8px 12px', textAlign: 'left', fontSize: 10, fontWeight: 700, color: LABEL, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap' }}>{h}</th>
                     ))}
                   </tr>
@@ -635,7 +668,7 @@ export function CsvUploadModal({ onClose, onSuccess }: Props) {
                               style={{ width: '100%', padding: '4px 7px', border: `1px solid ${editPhone ? PRIMARY : DANGER}`, borderRadius: 2, fontSize: 12, outline: 'none', color: TEXT, fontFamily: 'monospace' }}
                             />
                           ) : (
-                            row.parsed.phone ?? <span style={{ color: DANGER }}>{row.raw['Phone'] || '—'}</span>
+                            row.parsed.phone ?? <span style={{ color: MUTED }}>{row.parsed.email || '—'}</span>
                           )}
                         </td>
                         <td style={{ padding: '7px 12px', color: MUTED }}>{row.parsed.source || '—'}</td>

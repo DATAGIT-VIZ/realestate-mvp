@@ -5,6 +5,7 @@ import { useRouter, useParams } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { type CRMLead } from '@/lib/twenty'
+import { customFieldLabel } from '@/lib/niches'
 import { LogActivityModal } from '@/components/LogActivityModal'
 import { WhatsAppModal } from '@/components/WhatsAppModal'
 import { CallModal } from '@/components/CallModal'
@@ -1376,6 +1377,25 @@ export default function LeadDetailPage() {
                       <dt className="mb-2 flex items-center gap-2 text-[13.5px]" style={{ color: SUBTLE }}><MapPin size={16} />Localities</dt>
                       <dd className="m-0 flex flex-wrap gap-1.5">
                         {lead.localities.map(l => <Chip key={l} color={BLUE} bg={BLUE_BG} border={BLUE_LN}>{l}</Chip>)}
+                      </dd>
+                    </div>
+                  )}
+                  {lead.industry && (
+                    <div className="flex items-start justify-between gap-4 border-t py-3" style={{ borderColor: BORDER }}>
+                      <dt className="flex shrink-0 items-center gap-2 text-[13.5px]" style={{ color: SUBTLE }}><Tag size={16} />Industry</dt>
+                      <dd className="m-0 text-right text-[14px] font-medium" style={{ color: TEXT_2 }}>{lead.industry}</dd>
+                    </div>
+                  )}
+                  {lead.customFields && Object.keys(lead.customFields).length > 0 && (
+                    <div className="border-t py-3" style={{ borderColor: BORDER }}>
+                      <dt className="mb-2 text-[13.5px] font-medium" style={{ color: SUBTLE }}>{lead.industry ? `${lead.industry} details` : 'Additional details'}</dt>
+                      <dd className="m-0 space-y-2">
+                        {Object.entries(lead.customFields).map(([k, v]) => (
+                          <div key={k} className="flex items-start justify-between gap-4">
+                            <span className="shrink-0 text-[13px]" style={{ color: LABEL }}>{customFieldLabel(lead.industry, k)}</span>
+                            <span className="min-w-0 break-words text-right text-[13.5px] font-medium" style={{ color: TEXT_2 }}>{String(v)}</span>
+                          </div>
+                        ))}
                       </dd>
                     </div>
                   )}

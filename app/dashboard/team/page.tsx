@@ -9,7 +9,7 @@ import Link from 'next/link'
 import {
   Plus, Minus, Trophy, Crown, UsersThree, UserPlus, TrendUp, Fire, Target, Phone, Envelope, WhatsappLogo,
   PencilSimple, Trash, MagnifyingGlass, Warning, ArrowsSplit, PhoneCall, CaretRight, Clock,
-  ChartBar, Sparkle,
+  ChartBar, Sparkle, Key, Copy, Check, ShieldCheck,
 } from '@phosphor-icons/react'
 import { PageTabBar } from '@/components/layout/PageTabBar'
 import {
@@ -532,6 +532,98 @@ function AgentDialog({ member, onClose, onSave }: {
 }
 const TONE_RED = { background: TONE.red.bg, borderColor: TONE.red.border, color: TONE.red.color }
 
+// ─── Add a member login (real auth account, created without email) ──────────────
+function MemberLoginDialog({ onClose, onCreated }: {
+  onClose: () => void
+  onCreated: (email: string) => void
+}) {
+  const [form,   setForm]   = useState<{ full_name: string; email: string; role: string }>({ full_name: '', email: '', role: 'agent' })
+  const [saving, setSaving] = useState(false)
+  const [error,  setError]  = useState<string | null>(null)
+  const [created, setCreated] = useState<{ email: string; tempPassword: string; role: string } | null>(null)
+  const [copied, setCopied]   = useState(false)
+
+  const set = (k: 'full_name' | 'email' | 'role', v: string) => setForm(f => ({ ...f, [k]: v }))
+
+  const submit = async () => {
+    if (!form.email.trim()) { setError('Email is required'); return }
+    setSaving(true); setError(null)
+    try {
+      const res = await fetch('/api/team/members/create', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form),
+      })
+      const j = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(j.error ?? `Server error ${res.status}`)
+      setCreated({ email: j.email, tempPassword: j.tempPassword, role: j.role })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed'); setSaving(false)
+    }
+  }
+
+  const copy = async () => {
+    if (!created) return
+    try {
+      await navigator.clipboard.writeText(`Email: ${created.email}\nTemporary password: ${created.tempPassword}`)
+      setCopied(true); setTimeout(() => setCopied(false), 1800)
+    } catch { /* clipboard unavailable */ }
+  }
+
+  if (created) {
+    const finish = () => { onCreated(created.email); onClose() }
+    return (
+      <Dialog open onClose={finish} width={480} icon={<ShieldCheck size={18} />}
+        title="Member login created"
+        sub="Share these with them once — the password is shown only now."
+        footer={<Btn variant="primary" onClick={finish}>Done</Btn>}>
+        <div className="flex flex-col gap-4">
+          <div className="flex items-start justify-between gap-3 rounded-[12px] border px-4 py-3.5" style={{ borderColor: BORDER, background: SURFACE }}>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: LABEL }}>Email</div>
+              <div className="truncate text-[14px] font-medium" style={{ color: TEXT }}>{created.email}</div>
+              <div className="mt-2.5 text-[11px] font-semibold uppercase tracking-[0.05em]" style={{ color: LABEL }}>Temporary password</div>
+              <div className="font-mono text-[15px] font-semibold tracking-wide" style={{ color: TEXT }}>{created.tempPassword}</div>
+            </div>
+            <button type="button" onClick={copy}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border bg-white px-3 py-2 text-[13px] font-semibold"
+              style={{ borderColor: BORDER_2, color: copied ? GREEN : BLUE }}>
+              {copied ? <Check size={14} weight="bold" /> : <Copy size={14} />}{copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+          <p className="m-0 text-[13px] leading-relaxed" style={{ color: SUBTLE }}>
+            They can sign in now and should change this password after their first login.
+          </p>
+        </div>
+      </Dialog>
+    )
+  }
+
+  return (
+    <Dialog open onClose={onClose} width={480} icon={<Key size={18} />}
+      title="Add member login"
+      sub="Creates a real account they can sign in with right away. No email is sent."
+      footer={<>
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn variant="primary" onClick={submit} disabled={saving}>{saving ? 'Creating…' : 'Create login'}</Btn>
+      </>}>
+      <div className="flex flex-col gap-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Full name" htmlFor="ml-name">
+            <input id="ml-name" className={inputCls} style={inputStyle} value={form.full_name} onChange={e => set('full_name', e.target.value)} placeholder="Priya Nair" autoFocus />
+          </Field>
+          <Field label="Role">
+            <Seg full label="Role" value={form.role} onChange={v => set('role', v)}
+              options={[{ id: 'agent', label: 'Agent' }, { id: 'manager', label: 'Manager' }]} />
+          </Field>
+        </div>
+        <Field label="Email" htmlFor="ml-email" hint="They use this to sign in.">
+          <input id="ml-email" type="email" className={inputCls} style={inputStyle} value={form.email} onChange={e => set('email', e.target.value)} placeholder="priya@company.com" />
+        </Field>
+        {error && <div className="rounded-[10px] border px-3 py-2.5 text-[13.5px]" style={TONE_RED}>{error}</div>}
+      </div>
+    </Dialog>
+  )
+}
+
 // ─── Distribute unassigned leads ──────────────────────────────────────────────
 function DistributeDialog({ agents, unassigned, focusId, onClose, onDone }: {
   agents: TeamMember[]; unassigned: number; focusId: string | null; onClose: () => void; onDone: (msg: string) => void
@@ -672,6 +764,7 @@ export default function TeamPage() {
   const [modal,      setModal]      = useState<TeamMember | 'new' | null>(null)
   const [deleting,   setDeleting]   = useState<TeamMember | null>(null)
   const [distribute, setDistribute] = useState<{ focus: string | null } | null>(null)
+  const [memberModal, setMemberModal] = useState(false)
   const { toast, show, hide } = useToast()
 
   const load = useCallback(() => fetchTeam().then(b => {
@@ -888,6 +981,7 @@ export default function TeamPage() {
         sub="Who is closing, who is stretched, and where the next lead should go."
         actions={<>
           {unassigned > 0 && active.length > 0 && <Btn onClick={() => setDistribute({ focus: null })}><ArrowsSplit size={16} weight="bold" />Assign {unassigned} leads</Btn>}
+          <Btn onClick={() => setMemberModal(true)}><Key size={16} weight="bold" />Add member login</Btn>
           <Btn variant="primary" onClick={() => setModal('new')}><Plus size={16} weight="bold" />Add agent</Btn>
         </>}
       />
@@ -1044,6 +1138,12 @@ export default function TeamPage() {
         <DistributeDialog agents={active} unassigned={unassigned} focusId={distribute.focus}
           onClose={() => setDistribute(null)}
           onDone={msg => { setDistribute(null); show({ text: msg, tone: 'ok' }); load() }} />
+      )}
+
+      {memberModal && (
+        <MemberLoginDialog
+          onClose={() => setMemberModal(false)}
+          onCreated={email => show({ text: `Login created for ${email}`, tone: 'ok' })} />
       )}
 
       <Toast toast={toast} onClose={hide} />

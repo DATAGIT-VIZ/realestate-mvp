@@ -53,3 +53,16 @@ test-features-fixed.ts
 sample_leads.csv
 MEMORY.md
 Untitled
+
+# personal-fork hygiene: screenshots, scratch & local tooling
+/*.png
+/*.jpg
+/*.jpeg
+/*.zip
+/Untitled
+_*.mjs
+.playwright-mcp/
+.agents/
+.impeccable/
+.npmrc
+.vercel.realestate-mvp.bak/

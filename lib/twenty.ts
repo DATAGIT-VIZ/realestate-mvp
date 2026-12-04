@@ -61,6 +61,8 @@ export type CRMLead = {
   localities: string[] | null
   failedContactAttempts?: number
   escalated: boolean
+  industry?: string | null
+  customFields?: Record<string, unknown>
   createdAt: string
   updatedAt: string
 }

@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { requireAuth } from '@/lib/auth'
+import { getVisibleAgentIds, DEV_AGENT } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
-
-// Dev bypass: imported leads have agent_id NULL, so don't filter by agent_id (same rule as /api/crm/leads)
-const DEV_AGENT = '00000000-0000-0000-0000-000000000001'
 
 // GET /api/crm/tasks — tasks on the signed-in user's leads, enriched with lead + team member names
 // Query params:
@@ -23,15 +21,17 @@ export async function GET(req: NextRequest) {
   const sourceFilter = searchParams.get('source')   // 'self' | 'assigned' | null
   const agentFilter  = searchParams.get('agent')    // team_member UUID | null
   const statusFilter = searchParams.get('status')   // 'Pending' | 'Done' | 'Cancelled' | null
-  const isDevBypass  = userId === DEV_AGENT
 
-  // Fetch tasks. The inner join keeps only tasks whose lead belongs to this user.
+  // Fetch tasks. The inner join keeps only tasks whose lead is visible to this
+  // user (own + team members' for an owner). Dev bypass → no scoping.
+  const agentIds = await getVisibleAgentIds(sb, userId)
+
   let q = sb
     .from('lead_tasks')
     .select('*, leads!inner(id, name, phone, agent_id)')
     .order('due_date', { ascending: true })
 
-  if (!isDevBypass) q = q.eq('leads.agent_id', userId!)
+  if (agentIds !== null) q = q.in('leads.agent_id', agentIds)
   if (sourceFilter) q = q.eq('source', sourceFilter)
   if (agentFilter)  q = q.eq('assigned_to', agentFilter)
   if (statusFilter) q = q.eq('status', statusFilter)

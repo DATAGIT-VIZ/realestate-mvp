@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { calcLeadScore, type CRMLead, type CRMLeadInput } from '@/lib/twenty'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { requireAuth } from '@/lib/auth'
+import { applyLeadScope, getVisibleWorkspaceIds } from '@/lib/workspace'
 
 type RouteCtx = { params: Promise<{ id: string }> }
 
@@ -30,12 +31,12 @@ function rowToCrm(r: Record<string, unknown>): CRMLead {
     timeline:     (r.timeline as string)    ?? null,
     localities:   (r.locations as string[]) ?? null,
     escalated:    (r.escalated as boolean)  ?? false,
+    industry:     (r.industry as string)    ?? null,
+    customFields: (r.custom_fields as Record<string, unknown>) ?? {},
     createdAt:    r.created_at as string,
     updatedAt:    r.updated_at as string,
   }
 }
-
-const DEV_AGENT = '00000000-0000-0000-0000-000000000001'
 
 // ─── GET /api/crm/leads/[id] ─────────────────────────────────────────────────
 export async function GET(_req: NextRequest, { params }: RouteCtx) {
@@ -45,13 +46,12 @@ export async function GET(_req: NextRequest, { params }: RouteCtx) {
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ data: null, error: 'Database not configured' }, { status: 503 })
 
-  const isDevBypass = userId === DEV_AGENT
-
   try {
     const { id } = await params
 
+    const visibleWs = await getVisibleWorkspaceIds(sb, userId)
     let leadQ = sb.from('leads').select('*').eq('id', id)
-    if (!isDevBypass) leadQ = leadQ.or(`agent_id.eq.${userId!},escalated.is.true`)
+    leadQ = applyLeadScope(leadQ, userId, visibleWs)
     const { data: lead, error: leadErr } = await leadQ.single()
 
     if (leadErr || !lead) {
@@ -91,8 +91,6 @@ export async function PATCH(req: NextRequest, { params }: RouteCtx) {
 
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ data: null, error: 'Database not configured' }, { status: 503 })
-
-  const isDevBypass = userId === DEV_AGENT
 
   try {
     const { id } = await params
@@ -148,8 +146,9 @@ export async function PATCH(req: NextRequest, { params }: RouteCtx) {
       }
     }
 
+    const visibleWs = await getVisibleWorkspaceIds(sb, userId)
     let updateQ = sb.from('leads').update(update).eq('id', id)
-    if (!isDevBypass) updateQ = updateQ.eq('agent_id', userId!)
+    updateQ = applyLeadScope(updateQ, userId, visibleWs)
     const { data: updated, error: updateErr } = await updateQ.select().single()
 
     if (updateErr) return NextResponse.json({ data: null, error: updateErr.message }, { status: 400 })
@@ -183,12 +182,11 @@ export async function DELETE(_req: NextRequest, { params }: RouteCtx) {
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ data: null, error: 'Database not configured' }, { status: 503 })
 
-  const isDevBypass = userId === DEV_AGENT
-
   try {
     const { id } = await params
+    const visibleWs = await getVisibleWorkspaceIds(sb, userId)
     let delQ = sb.from('leads').delete().eq('id', id)
-    if (!isDevBypass) delQ = delQ.eq('agent_id', userId!)
+    delQ = applyLeadScope(delQ, userId, visibleWs)
     const { error } = await delQ
     if (error) return NextResponse.json({ data: null, error: error.message }, { status: 400 })
     return NextResponse.json({ data: { id }, error: null })

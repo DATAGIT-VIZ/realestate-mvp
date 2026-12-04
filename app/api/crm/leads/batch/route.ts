@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { calcLeadScore } from '@/lib/twenty'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { requireAuth } from '@/lib/auth'
+import { getMyWorkspaceId } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
 
@@ -52,6 +53,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Max 10,000 rows per batch' }, { status: 400 })
     }
 
+    const workspaceId = await getMyWorkspaceId(sb, userId)
+
     // Build normalized rows, dedup by phone within the batch
     const seenPhones = new Set<string>()
     const insertRows: Record<string, unknown>[] = []
@@ -86,6 +89,7 @@ export async function POST(req: NextRequest) {
 
       insertRows.push({
         agent_id:     agentId,
+        workspace_id: workspaceId,
         name:         fullName,
         phone,
         email:        row.email         || null,

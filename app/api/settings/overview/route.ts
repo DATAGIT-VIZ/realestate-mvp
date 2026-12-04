@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { getAdminClient } from '@/lib/supabase-admin'
+import { getVisibleAgentIds } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
 
@@ -13,7 +14,6 @@ export const runtime = 'nodejs'
 //   column, so these count deliveries for every account on this server.
 // Same rule as /api/crm/leads: own leads only (agent_id), and the dev bypass user sees everything.
 
-const DEV_AGENT = '00000000-0000-0000-0000-000000000001'
 const PAGE = 1000            // Supabase returns at most 1000 rows per request
 const MAX_LEADS = 50_000
 const MAX_DELIVERIES = 20_000
@@ -36,7 +36,7 @@ export async function GET() {
 
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ services, sources: [], totals: { leads: 0, activities: null }, deliveries: null, capped: false })
-  const isDevBypass = userId === DEV_AGENT
+  const agentIds = await getVisibleAgentIds(sb, userId)
 
   try {
     // Leads per source
@@ -48,7 +48,7 @@ export async function GET() {
         .order('created_at', { ascending: false })
         .order('id', { ascending: true })
         .range(from, from + PAGE - 1)
-      if (!isDevBypass) q = q.eq('agent_id', userId!)
+      if (agentIds !== null) q = q.in('agent_id', agentIds)
       const { data, error } = await q
       if (error) return NextResponse.json({ error: error.message }, { status: 400 })
       for (const r of (data ?? []) as { source: string | null; created_at: string }[]) {
@@ -63,9 +63,9 @@ export async function GET() {
       if (from + PAGE >= MAX_LEADS) capped = true
     }
 
-    // Activity count (on the user's own leads)
+    // Activity count (on visible leads)
     let aq = sb.from('lead_activities').select('id, leads!inner(agent_id)', { count: 'exact', head: true })
-    if (!isDevBypass) aq = aq.eq('leads.agent_id', userId!)
+    if (agentIds !== null) aq = aq.in('leads.agent_id', agentIds)
     const { count: activityCount, error: aErr } = await aq
     if (aErr) console.error('[GET /api/settings/overview] activities', aErr.message)
 

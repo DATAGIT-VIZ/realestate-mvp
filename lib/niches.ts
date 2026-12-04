@@ -1,0 +1,146 @@
+// Niche-adaptive field schema.
+//
+// Selecting an Industry/niche reshapes which fields appear across the import
+// column-mapper, the Add/Edit Lead form, and the lead detail page — WITHOUT any
+// new DB columns. A field is either:
+//   • storage:'core'   → maps to a real `leads` column (coreColumn)
+//   • storage:'custom' → stored under leads.custom_fields[key] (JSONB)
+//
+// The follow-up / call cadence is deliberately NOT modelled as fields — it lives
+// in the activity timeline + Gap Engine, which is what surfaces cold leads.
+//
+// Safe to import in both client components and server routes (no server-only deps).
+
+// Core columns an import field can target (these match lead-import's InternalField).
+export type CoreColumn =
+  | 'name' | 'phone' | 'email' | 'source' | 'city' | 'budget' | 'propertyType' | 'timeline' | 'notes'
+
+export type FieldType =
+  | 'text' | 'email' | 'phone' | 'url' | 'number' | 'date' | 'select' | 'textarea'
+
+export interface FieldDef {
+  /** canonical key — for custom fields this is the custom_fields JSON key; for core it mirrors coreColumn */
+  key: string
+  label: string
+  type: FieldType
+  required?: boolean
+  storage: 'core' | 'custom'
+  coreColumn?: CoreColumn
+  options?: string[]
+  /** lowercase header hints used to auto-map imported columns */
+  aliases?: string[]
+}
+
+export const NICHES = ['Real Estate', 'Hospitality', 'D2C', 'Other'] as const
+export type Niche = typeof NICHES[number]
+
+// ─── Shared core field builders ────────────────────────────────────────────────
+const F = {
+  name: (label = 'Name', aliases: string[] = []): FieldDef => ({
+    key: 'name', label, type: 'text', required: true, storage: 'core', coreColumn: 'name',
+    aliases: ['name', 'full name', 'full_name', 'contact name', 'lead name', 'lead_name', 'customer', 'customer name', ...aliases],
+  }),
+  phone: (label = 'Phone'): FieldDef => ({
+    key: 'phone', label, type: 'phone', storage: 'core', coreColumn: 'phone',
+    aliases: ['phone', 'phone number', 'phone_number', 'mobile', 'mobile no', 'mobile number', 'contact', 'contact no', 'contact number', 'whatsapp', 'cell', 'ph no'],
+  }),
+  email: (label = 'Email'): FieldDef => ({
+    key: 'email', label, type: 'email', storage: 'core', coreColumn: 'email',
+    aliases: ['email', 'emails', 'email address', 'email id', 'e-mail', 'email_id', 'mail'],
+  }),
+  source: (label = 'Lead Source', aliases: string[] = []): FieldDef => ({
+    key: 'source', label, type: 'text', storage: 'core', coreColumn: 'source',
+    aliases: ['lead source', 'source', 'channel', 'portal', 'platform', 'utm_source', 'medium', ...aliases],
+  }),
+  city: (label = 'Location / City'): FieldDef => ({
+    key: 'city', label, type: 'text', storage: 'core', coreColumn: 'city',
+    aliases: ['city', 'location', 'area', 'locality', 'region'],
+  }),
+  budget: (label = 'Budget / Value'): FieldDef => ({
+    key: 'budget', label, type: 'text', storage: 'core', coreColumn: 'budget',
+    aliases: ['budget', 'budget range', 'price', 'price range', 'amount', 'deal value', 'order value', 'cart value', 'value'],
+  }),
+  propertyType: (label = 'Type / Category'): FieldDef => ({
+    key: 'propertyType', label, type: 'text', storage: 'core', coreColumn: 'propertyType',
+    aliases: ['property type', 'unit type', 'type', 'category', 'configuration', 'bhk', 'requirement', 'product'],
+  }),
+  timeline: (label = 'Timeline'): FieldDef => ({
+    key: 'timeline', label, type: 'text', storage: 'core', coreColumn: 'timeline',
+    aliases: ['timeline', 'time frame', 'when to buy', 'purchase timeline'],
+  }),
+  notes: (label = 'Notes', aliases: string[] = []): FieldDef => ({
+    key: 'notes', label, type: 'textarea', storage: 'core', coreColumn: 'notes',
+    aliases: ['notes', 'remarks', 'comments', 'note', 'remark', 'description', 'message', ...aliases],
+  }),
+}
+
+// ─── Per-niche field sets ───────────────────────────────────────────────────────
+const REAL_ESTATE: FieldDef[] = [
+  F.name('Client Name'),
+  F.phone(),
+  F.email(),
+  F.source(),
+  F.city(),
+  F.budget('Budget'),
+  F.propertyType(),
+  F.timeline(),
+  F.notes(),
+]
+
+const HOSPITALITY: FieldDef[] = [
+  F.name('Restaurant / Brand', ['restaurant', 'brand', 'hospitality brand', 'restaurant/hospitality brand', 'outlet', 'property name', 'establishment']),
+  { key: 'contact_person', label: 'Contact Person', type: 'text', storage: 'custom',
+    aliases: ['contact person', 'contact name', 'poc', 'owner', 'manager', 'decision maker'] },
+  F.phone(),
+  F.email(),
+  { key: 'website', label: 'Website', type: 'url', storage: 'custom',
+    aliases: ['website', 'url', 'site', 'web', 'web address'] },
+  { key: 'booking_system_pms', label: 'Booking System / PMS', type: 'text', storage: 'custom',
+    aliases: ['booking system', 'pms', 'booking system/pms', 'booking', 'property management system'] },
+  F.source('Lead Source'),
+  { key: 'next_steps', label: 'Next Steps', type: 'textarea', storage: 'custom',
+    aliases: ['next steps', 'next step', 'action', 'next action'] },
+  F.notes('Notes / Reference', ['extra notes', 'reference', 'extra notes/reference']),
+]
+
+// D2C — minimal stub for now; will be expanded with D2C-specific fields later.
+const D2C: FieldDef[] = [
+  F.name('Customer / Brand'),
+  F.phone(),
+  F.email(),
+  F.source('Channel', ['utm_source', 'ad channel', 'store']),
+  F.notes(),
+]
+
+const OTHER: FieldDef[] = [
+  F.name('Name'),
+  F.phone(),
+  F.email(),
+  F.source(),
+  F.notes(),
+]
+
+const SCHEMA: Record<Niche, FieldDef[]> = {
+  'Real Estate': REAL_ESTATE,
+  'Hospitality': HOSPITALITY,
+  'D2C': D2C,
+  'Other': OTHER,
+}
+
+/** Fields for a niche. Unknown/free-text niches fall back to the generic "Other" set. */
+export function getNicheFields(industry?: string | null): FieldDef[] {
+  if (industry && industry in SCHEMA) return SCHEMA[industry as Niche]
+  return OTHER
+}
+
+/** A lead is valid with a Name AND at least one of Phone / Email. */
+export function isLeadValid(name: string, phone: string, email: string): boolean {
+  return !!name.trim() && (!!phone.trim() || !!email.trim())
+}
+
+/** Human label for a custom_fields key, using the niche schema when known
+ *  (falls back to the raw key, which for imports is already the original header). */
+export function customFieldLabel(industry: string | null | undefined, key: string): string {
+  const def = getNicheFields(industry).find(f => f.storage === 'custom' && f.key === key)
+  return def?.label ?? key
+}

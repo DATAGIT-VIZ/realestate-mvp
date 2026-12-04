@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { requireAuth } from '@/lib/auth'
+import { getVisibleAgentIds } from '@/lib/workspace'
 
 type ActivityRow = {
   id: string
@@ -30,17 +31,23 @@ export async function GET(req: NextRequest) {
     const since = searchParams.get('since') ?? new Date(Date.now() - 90 * 86400000).toISOString()
     const limit = Math.min(Number(searchParams.get('limit') ?? '500'), 1000)
 
-    // Join lead_activities → leads so we only return activities for this user's leads
-    const { data, count, error } = await sb
+    // Join lead_activities → leads so we only return activities for visible leads
+    // (own + team members' for an owner). Dev bypass → no scoping.
+    const agentIds = await getVisibleAgentIds(sb, userId)
+
+    let q = sb
       .from('lead_activities')
       .select(`
         id, activity_type, activity_data, created_at, lead_id,
         leads!inner ( agent_id )
       `, { count: 'exact' })
-      .eq('leads.agent_id', userId!)
       .gte('created_at', since)
       .order('created_at', { ascending: false })
       .limit(limit)
+
+    if (agentIds !== null) q = q.in('leads.agent_id', agentIds)
+
+    const { data, count, error } = await q
 
     if (error) return NextResponse.json({ data: null, error: error.message }, { status: 400 })
 

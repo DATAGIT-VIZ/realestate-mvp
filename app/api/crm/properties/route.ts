@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { getAdminClient } from '@/lib/supabase-admin'
+import { getMyWorkspaceId, getVisibleWorkspaceIds } from '@/lib/workspace'
 
 export type Property = {
   id:              string
@@ -25,7 +26,7 @@ export type Property = {
 }
 
 export async function GET(req: NextRequest) {
-  const { response } = await requireAuth()
+  const { userId, response } = await requireAuth()
   if (response) return response
 
   const sb = getAdminClient()
@@ -37,6 +38,13 @@ export async function GET(req: NextRequest) {
   const limit  = Number(searchParams.get('limit') ?? '100')
 
   let query = sb.from('properties').select('*').order('created_at', { ascending: false }).limit(limit)
+
+  // Workspace isolation (own + team catalog; legacy null rows visible to all)
+  const visibleWs = await getVisibleWorkspaceIds(sb, userId)
+  if (visibleWs !== null && visibleWs.length > 0) {
+    query = query.or(`workspace_id.in.(${visibleWs.join(',')}),workspace_id.is.null`)
+  }
+
   if (status && status !== 'all') query = query.eq('status', status)
   if (city)                        query = query.ilike('city', `%${city}%`)
 
@@ -47,7 +55,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { response } = await requireAuth()
+  const { userId, response } = await requireAuth()
   if (response) return response
 
   const sb = getAdminClient()
@@ -58,8 +66,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ data: null, error: 'title and price are required' }, { status: 400 })
   }
 
+  const workspaceId = await getMyWorkspaceId(sb, userId)
+
   const { data, error } = await sb.from('properties').insert([{
     title:           body.title,
+    workspace_id:    workspaceId,
     type:            body.type           ?? null,
     city:            body.city           ?? null,
     locality:        body.locality       ?? null,

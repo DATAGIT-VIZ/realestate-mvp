@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { getAdminClient } from '@/lib/supabase-admin'
+import { getVisibleAgentIds } from '@/lib/workspace'
 import { type CRMLead } from '@/lib/twenty'
 
 export const runtime = 'nodejs'
@@ -133,8 +134,6 @@ export async function GET(req: NextRequest) {
   if (!sb) return NextResponse.json({ error: 'DB not configured' }, { status: 503 })
 
   const days        = Math.max(7, Math.min(365, Number(req.nextUrl.searchParams.get('days') ?? '90')))
-  const DEV_AGENT   = '00000000-0000-0000-0000-000000000001'
-  const isDevBypass = userId === DEV_AGENT
   const now         = Date.now()
 
   // ── Leads ──────────────────────────────────────────────────────────────────
@@ -144,7 +143,9 @@ export async function GET(req: NextRequest) {
     .order('created_at', { ascending: false })
     .limit(LEADS_CAP + 1)
 
-  if (!isDevBypass) leadsQ = leadsQ.eq('agent_id', userId!)
+  // Owner sees own + team; member sees own; dev bypass → no scoping.
+  const agentIds = await getVisibleAgentIds(sb, userId)
+  if (agentIds !== null) leadsQ = leadsQ.in('agent_id', agentIds)
 
   const { data: leadRows, error: leadsErr } = await leadsQ
   if (leadsErr) return NextResponse.json({ error: leadsErr.message }, { status: 500 })

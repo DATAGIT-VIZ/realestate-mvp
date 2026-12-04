@@ -128,7 +128,7 @@ export async function POST(
     // Fetch current lead state
     let leadQ = sb
       .from('leads')
-      .select('id, status, failed_contact_attempts, hold_previous_status')
+      .select('id, status, failed_contact_attempts, hold_previous_status, workspace_id')
       .eq('id', id)
     if (!isDevBypass) leadQ = leadQ.eq('agent_id', userId!)
     const { data: lead, error: leadErr } = await leadQ.single()
@@ -175,6 +175,8 @@ export async function POST(
       .from('lead_activities')
       .insert({
         lead_id:       id,
+        agent_id:      userId,                              // WHO logged it — powers Activity Score / stats
+        workspace_id:  (lead.workspace_id as string | null) ?? null,
         activity_type: body.type,
         activity_data: {
           notes:          body.notes          ?? null,

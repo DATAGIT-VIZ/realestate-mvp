@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { requireAuth } from '@/lib/auth'
+import { DEV_AGENT } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
 
-// GET /api/crm/leads/import/[batchId] — poll batch status
-export async function GET(req: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {
+// GET /api/crm/leads/import/[batchId] — poll batch status (scoped to the owner)
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {
   const { userId, response } = await requireAuth()
   if (response) return response
 
@@ -13,19 +14,22 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ batc
   if (!sb) return NextResponse.json({ error: 'Database not configured' }, { status: 503 })
 
   const { batchId } = await params
+  const isDevBypass = userId === DEV_AGENT
 
-  const { data, error } = await sb
+  let q = sb
     .from('import_batches')
     .select('id,file_name,status,total_rows,inserted,skipped,merged,failed,error_report,created_at,completed_at')
     .eq('id', batchId)
-    .single()
+  if (!isDevBypass) q = q.eq('user_id', userId!)
+
+  const { data, error } = await q.single()
 
   if (error || !data) return NextResponse.json({ error: 'Batch not found' }, { status: 404 })
   return NextResponse.json(data)
 }
 
-// DELETE /api/crm/leads/import/[batchId] — undo a batch
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {
+// DELETE /api/crm/leads/import/[batchId] — undo a batch (scoped to the owner)
+export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ batchId: string }> }) {
   const { userId, response } = await requireAuth()
   if (response) return response
 
@@ -33,20 +37,23 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ b
   if (!sb) return NextResponse.json({ error: 'Database not configured' }, { status: 503 })
 
   const { batchId } = await params
+  const isDevBypass = userId === DEV_AGENT
 
-  const { data: batch, error: batchErr } = await sb
+  let batchQ = sb
     .from('import_batches')
     .select('id,status,inserted')
     .eq('id', batchId)
-    .single()
+  if (!isDevBypass) batchQ = batchQ.eq('user_id', userId!)
+
+  const { data: batch, error: batchErr } = await batchQ.single()
 
   if (batchErr || !batch) return NextResponse.json({ error: 'Batch not found' }, { status: 404 })
   if (batch.status === 'undone') return NextResponse.json({ error: 'Already undone' }, { status: 400 })
 
-  const { error: delErr, count } = await sb
-    .from('leads')
-    .delete({ count: 'exact' })
-    .eq('import_batch_id', batchId)
+  // Only delete leads this user owns, from this batch.
+  let delQ = sb.from('leads').delete({ count: 'exact' }).eq('import_batch_id', batchId)
+  if (!isDevBypass) delQ = delQ.eq('agent_id', userId!)
+  const { error: delErr, count } = await delQ
 
   if (delErr) return NextResponse.json({ error: delErr.message }, { status: 500 })
 

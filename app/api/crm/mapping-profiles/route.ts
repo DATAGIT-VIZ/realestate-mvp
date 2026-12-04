@@ -58,7 +58,10 @@ export async function DELETE(req: NextRequest) {
   const id = new URL(req.url).searchParams.get('id')
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
 
-  const { error } = await sb.from('mapping_profiles').delete().eq('id', id)
+  const isDevBypass = userId === DEV_AGENT
+  let delQ = sb.from('mapping_profiles').delete().eq('id', id)
+  if (!isDevBypass) delQ = delQ.eq('user_id', userId!)
+  const { error } = await delQ
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ deleted: true })
 }

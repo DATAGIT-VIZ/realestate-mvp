@@ -90,7 +90,7 @@ function HeatLayer({ points }: { points: HeatPoint[] }) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const L = require('leaflet') as typeof import('leaflet')
 
-    const data: L.HeatLatLngTuple[] = []
+    const data: [number, number, number][] = []
 
     points.forEach(({ city, count }) => {
       const coord = CITY_COORDS[city]

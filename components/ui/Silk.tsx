@@ -111,7 +111,8 @@ const SilkPlane = forwardRef<Mesh, SilkPlaneProps>(function SilkPlane({ uniforms
 
   return (
     <mesh ref={ref}>
-      <planeGeometry args={[1, 1, 1, 1]} />
+      {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+      <planeGeometry args={[1, 1, 1, 1] as any} />
       <shaderMaterial uniforms={uniforms} vertexShader={vertexShader} fragmentShader={fragmentShader} />
     </mesh>
   )

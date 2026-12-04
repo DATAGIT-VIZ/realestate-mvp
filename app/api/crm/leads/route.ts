@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { calcLeadScore, type CRMLead, type CRMLeadInput } from '@/lib/twenty'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { requireAuth } from '@/lib/auth'
+import { getMyWorkspaceId, getVisibleWorkspaceIds } from '@/lib/workspace'
 
 // ─── Supabase row → CRMLead (UI shape unchanged) ─────────────────────────────
 function rowToCrm(r: Record<string, unknown>): CRMLead {
@@ -24,6 +25,8 @@ function rowToCrm(r: Record<string, unknown>): CRMLead {
     localities:             (r.locations as string[]) ?? null,
     failedContactAttempts:  (r.failed_contact_attempts as number) ?? 0,
     escalated:    (r.escalated as boolean) ?? false,
+    industry:     (r.industry as string)    ?? null,
+    customFields: (r.custom_fields as Record<string, unknown>) ?? {},
     createdAt:    r.created_at as string,
     updatedAt:    r.updated_at as string,
   }
@@ -44,34 +47,36 @@ export async function GET(req: NextRequest) {
   const sb = getAdminClient()
   if (!sb) return NextResponse.json({ data: { leads: DEMO_LEADS, pageInfo: null, totalCount: DEMO_LEADS.length }, error: null })
 
-  // Dev bypass: agent_id is stored as NULL for imported leads; don't filter by agent_id
-  const DEV_AGENT   = '00000000-0000-0000-0000-000000000001'
-  const isDevBypass = userId === DEV_AGENT
-
   try {
     const { searchParams } = req.nextUrl
     const search           = searchParams.get('search')?.trim() ?? ''
     const status           = searchParams.get('status')
     const score            = searchParams.get('score')
     const source           = searchParams.get('source')
+    const industry         = searchParams.get('industry')
     const limit            = Math.min(Number(searchParams.get('limit') ?? '50'), 200)
-    const includeEscalated = searchParams.get('include_escalated') === 'true'
 
     let q = sb.from('leads').select('*', { count: 'exact' })
       .order('created_at', { ascending: false })
       .order('intent_score', { ascending: false, nullsFirst: false })
       .limit(limit)
 
-    // Workspace isolation: own leads + escalated leads (for admin view)
-    if (!isDevBypass) {
-      if (includeEscalated) {
-        q = q.or(`agent_id.eq.${userId!},escalated.is.true`)
+    // Workspace isolation: owner (team plan) sees all member workspaces; a member
+    // sees only their own. `null` = dev bypass → no scoping. Legacy rows with a
+    // null workspace_id fall back to agent_id ownership.
+    const visibleWs = await getVisibleWorkspaceIds(sb, userId)
+    if (visibleWs !== null) {
+      if (visibleWs.length === 0) {
+        q = q.eq('agent_id', userId!)
       } else {
-        q = q.eq('agent_id', userId)
+        q = q.or(
+          `workspace_id.in.(${visibleWs.join(',')}),and(workspace_id.is.null,agent_id.eq.${userId})`
+        )
       }
     }
 
-    if (status) q = q.eq('status', status)
+    if (status)   q = q.eq('status', status)
+    if (industry) q = q.eq('industry', industry)
     if (source) q = q.eq('source', source)
     if (score === 'hot')  q = q.gte('intent_score', 70)
     if (score === 'warm') q = q.gte('intent_score', 40).lt('intent_score', 70)
@@ -105,19 +110,30 @@ export async function POST(req: NextRequest) {
   if (!sb) return NextResponse.json({ data: null, error: 'Database not configured' }, { status: 503 })
 
   try {
-    const body: CRMLeadInput = await req.json()
-    if (!body.firstName || !body.phone) {
-      return NextResponse.json({ data: null, error: 'firstName and phone are required' }, { status: 400 })
+    const body = await req.json() as CRMLeadInput & {
+      industry?: string | null
+      customFields?: Record<string, unknown>
+    }
+    // Name + at least one of phone / email (niche-agnostic: hospitality/D2C may be email-only)
+    if (!body.firstName || (!body.phone && !body.email)) {
+      return NextResponse.json({ data: null, error: 'Name and a phone or email are required' }, { status: 400 })
     }
 
-    const phone = body.phone.startsWith('+') ? body.phone : `+91${body.phone.replace(/^0/, '')}`
+    const phone = body.phone
+      ? (body.phone.startsWith('+') ? body.phone : `+91${body.phone.replace(/^0/, '')}`)
+      : null
+    const email = body.email?.trim().toLowerCase() || null
 
-    // Dedup by phone across the whole workspace
-    const { data: existing } = await sb.from('leads')
-      .select('id, name, cs_id')
-      .eq('phone', phone)
-      .limit(1)
-      .single()
+    // Dedup by phone (or email when there's no phone), scoped to the workspace
+    type DupRow = { id: string; name: string }
+    let existing: DupRow | null = null
+    if (phone) {
+      const { data } = await sb.from('leads').select('id, name').eq('phone', phone).limit(1).maybeSingle()
+      existing = data as DupRow | null
+    } else if (email) {
+      const { data } = await sb.from('leads').select('id, name').eq('email', email).limit(1).maybeSingle()
+      existing = data as DupRow | null
+    }
 
     if (existing) {
       return NextResponse.json(
@@ -128,13 +144,15 @@ export async function POST(req: NextRequest) {
 
     const intentScore = body.intentScore ?? calcLeadScore(body)
     const fullName    = `${body.firstName} ${body.lastName ?? ''}`.trim()
+    const workspaceId = await getMyWorkspaceId(sb, userId)
 
     // CS ID is auto-assigned by Supabase trigger (cs_id_seq) — no manual generation needed
     const insertRow: Record<string, unknown> = {
       agent_id:       userId,
+      workspace_id:   workspaceId,
       name:           fullName,
       phone,
-      email:          body.email          ?? null,
+      email,
       source:         body.sourcePortal   ?? null,
       client_type:    body.clientType     ?? null,
       portal_lead_id: null,                           // manual adds have no portal ID
@@ -145,6 +163,8 @@ export async function POST(req: NextRequest) {
       timeline:       body.timeline                   ?? null,
       intent_score:   intentScore,
       status:         body.status                     ?? 'New',
+      industry:       body.industry                   ?? null,
+      custom_fields:  body.customFields               ?? {},
     }
     if (body.city) insertRow.city = body.city
 
