@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo, type ReactNode, type SyntheticEvent } from 'react'
+import { getStage } from '@/lib/niches'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { type CRMLead } from '@/lib/twenty'
@@ -990,10 +991,11 @@ function PipeCard({ p, overlay, highlighted, onMove, onReassign, onOpen }: {
   )
 }
 
-function BoardColumn({ stage, items, dragging, highlightId, collapsed, onToggle, onMove, onReassign, onOpen }: {
+function BoardColumn({ stage, items, dragging, highlightId, collapsed, onToggle, onMove, onReassign, onOpen, industry }: {
   stage: StageId; items: PLead[]; dragging: boolean; highlightId: string | null
   collapsed?: boolean; onToggle?: () => void
   onMove: (id: string, to: StageId) => void; onReassign: (id: string) => void; onOpen: (id: string) => void
+  industry?: string | null
 }) {
   const droppable = MOVABLE.has(stage)
   const { setNodeRef, isOver } = useDroppable({ id: stage, disabled: !droppable })
@@ -1037,7 +1039,7 @@ function BoardColumn({ stage, items, dragging, highlightId, collapsed, onToggle,
           </span>
         </div>
         <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px]">
-          <span className="truncate" style={{ color: SUBTLE }}>{st.meaning}</span>
+          <span className="truncate" style={{ color: SUBTLE }}>{getStage(industry, stage).description}</span>
           <span className="shrink-0 font-semibold tabular-nums" style={{ color: TEXT_2 }}>{value ? inr(value) : ''}</span>
         </div>
       </div>
@@ -1358,6 +1360,12 @@ export default function PipelinePage() {
   }, [])
 
   const a = useMemo(() => analyse(leads, acts, now, range), [leads, acts, now, range])
+  // Dominant niche across the board → drives per-niche stage descriptions (RE stays default)
+  const dominantIndustry = useMemo(() => {
+    const c: Record<string, number> = {}
+    for (const l of leads) { const k = (l.industry ?? '').trim(); if (k) c[k] = (c[k] ?? 0) + 1 }
+    return Object.entries(c).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null
+  }, [leads])
   const firstLoad = loading && leads.length === 0
 
   // Source filter options, one per label
@@ -1702,7 +1710,7 @@ export default function PipelinePage() {
                       : BOARD_ORDER.filter(s => s !== 'Hold' || hasHold).map(s => (
                           <BoardColumn key={s} stage={s} items={columns.get(s) ?? []} dragging={!!activeId} highlightId={highlightId}
                             collapsed={collapsed.has(s)} onToggle={s === 'Disqualified' || s === 'Closed' ? () => toggleCollapse(s) : undefined}
-                            onMove={moveLead} onReassign={setReassignId} onOpen={openLead} />
+                            onMove={moveLead} onReassign={setReassignId} onOpen={openLead} industry={dominantIndustry} />
                         ))}
                   </div>
                   <DragOverlay dropAnimation={null}>

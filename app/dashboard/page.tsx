@@ -300,37 +300,27 @@ function PipelineChart({ leads }: { leads: CRMLead[] }) {
 }
 
 // ─── Calendar widget ─────────────────────────────────────────────────────────────
-const DEMO_DAYS = [
-  { dow: 'Sun', n: 24 }, { dow: 'Mon', n: 25 }, { dow: 'Tue', n: 26 },
-  { dow: 'Wed', n: 27 }, { dow: 'Thu', n: 28 }, { dow: 'Fri', n: 29 }, { dow: 'Sat', n: 30 },
-]
-const DEMO_EVENTS: Record<number, Array<{ hour: string; title?: string; range?: string; tone?: string; people?: string[]; action?: string; free?: boolean }>> = {
-  27: [
-    { hour: '9 am', title: 'Pipeline stand-up', range: '9.00 – 9.30 am', tone: BLUE, people: ['AR','NK','SM','+4'], action: 'Google Meet' },
-    { hour: '10 am', free: true },
-    { hour: '11 am', title: 'Site visit — Priya Sharma', range: '11.30 am – 12.30 pm', tone: AMBER, people: ['PS','AR'], action: 'Sobha Neopolis' },
-    { hour: '12 pm', title: 'Callback — Rohit Mehra', range: '12.45 – 1.15 pm', tone: BLUE },
-  ],
-  26: [
-    { hour: '9 am', free: true },
-    { hour: '10 am', title: 'Builder review — DLF', range: '10.00 – 11.00 am', tone: BLUE, people: ['AR','VG'], action: 'On Slack' },
-    { hour: '11 am', title: 'Docs due — Aditi Nair', range: '11.15 – 11.45 am', tone: RED_C },
-    { hour: '12 pm', free: true },
-  ],
-}
-const FALLBACK_EVENTS = [
-  { hour: '9 am', free: true },
-  { hour: '10 am', title: 'Follow-up block', range: '10.00 – 11.00 am', tone: BLUE },
-  { hour: '11 am', free: true },
-  { hour: '12 pm', title: 'Team forecast lock', range: '12.00 – 12.45 pm', tone: '#7c5cfc', people: ['AR','NK'], action: 'On Slack' },
+// Honest calendar: a real current week with open slots. (Follow-ups you set on
+// leads will surface here once follow_up_date is threaded into the dashboard.)
+const OPEN_DAY_SLOTS: Array<{ hour: string; title?: string; range?: string; tone?: string; people?: string[]; action?: string; free?: boolean }> = [
+  { hour: '9 am', free: true }, { hour: '10 am', free: true }, { hour: '11 am', free: true },
+  { hour: '12 pm', free: true }, { hour: '2 pm', free: true }, { hour: '4 pm', free: true },
 ]
 const MONTHS_LIST = ['January','February','March','April','May','June','July','August','September','October','November','December']
 
 function CalendarWidget() {
-  const today = new Date().getDate()
-  const [day, setDay] = useState(today)
-  const [monthIdx, setMonthIdx] = useState(new Date().getMonth())
-  const events = DEMO_EVENTS[day] ?? FALLBACK_EVENTS
+  const now = new Date()
+  const [day, setDay] = useState(now.getDate())
+  const [monthIdx, setMonthIdx] = useState(now.getMonth())
+  // Real current week (Sun–Sat containing today)
+  const weekDays = useMemo(() => {
+    const start = new Date(); start.setDate(start.getDate() - start.getDay())
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(start); d.setDate(start.getDate() + i)
+      return { dow: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][i], n: d.getDate() }
+    })
+  }, [])
+  const events = OPEN_DAY_SLOTS
 
   return (
     <Card style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12, flexShrink: 0, width: 332 }}>
@@ -343,7 +333,7 @@ function CalendarWidget() {
       </div>
 
       <div style={{ display: 'flex', gap: 2, paddingBottom: 6, borderBottom: '1px solid #eef0f6' }}>
-        {DEMO_DAYS.map(d => {
+        {weekDays.map(d => {
           const on = d.n === day
           return (
             <button key={d.n} onClick={() => setDay(d.n)}
@@ -524,59 +514,36 @@ function LeadSourceDonut({ leads }: { leads: CRMLead[] }) {
 }
 
 // ─── Retention rate chart ─────────────────────────────────────────────────────────
-const RETENTION_DATA = {
-  labels: ['Jan','Feb','Mar','Apr','May','Jun','Jul'],
-  series: [
-    { name: 'Sub-₹1 Cr', color: '#5fb3f5' },
-    { name: '₹1–3 Cr',   color: BLUE },
-    { name: '₹3 Cr +',   color: '#132a63' },
-  ],
-  vals: [[82,58,32],[95,72,40],[68,45,26],[86,55,34],[92,50,22],[74,48,30],[97,70,42]],
-}
+function RetentionChart({ leads }: { leads: CRMLead[] }) {
+  const months = useMemo(() => {
+    const arr: { label: string; count: number }[] = []
+    const now = new Date()
+    for (let i = 6; i >= 0; i--) {
+      const d    = new Date(now.getFullYear(), now.getMonth() - i, 1)
+      const next = new Date(d.getFullYear(), d.getMonth() + 1, 1)
+      const count = leads.filter(l => {
+        const t = new Date(l.createdAt).getTime()
+        return t >= d.getTime() && t < next.getTime()
+      }).length
+      arr.push({ label: d.toLocaleDateString('en-IN', { month: 'short' }), count })
+    }
+    return arr
+  }, [leads])
 
-function RetentionChart() {
   const [hiGroup, setHiGroup] = useState(6)
-  const R = RETENTION_DATA
-  const gw = 700 / R.labels.length
-  const bars: Array<{ x: string; y: string; h: string; color: string; opacity: number }> = []
-  const groups: Array<{ label: string; cx: string; zx: string; zw: string; zoneFill: string; labelFill: string }> = []
-
-  R.vals.forEach((trio, g) => {
-    const base = g * gw + gw / 2 - 14
-    trio.forEach((v, s) => {
-      const h = (v / 100) * 140
-      bars.push({ x: (base + s * 10).toFixed(1), y: (156 - h).toFixed(1), h: h.toFixed(1), color: R.series[s].color, opacity: g === hiGroup ? 1 : 0.35 })
-    })
-    groups.push({
-      label: R.labels[g], cx: (g * gw + gw / 2).toFixed(1),
-      zx: (g * gw + 2).toFixed(1), zw: (gw - 4).toFixed(1),
-      zoneFill: g === hiGroup ? '#f6f8fd' : 'transparent',
-      labelFill: g === hiGroup ? '#0f1729' : '#9aa2b8',
-    })
-  })
-
-  const focusTrio = R.vals[hiGroup]
-  const headline = `${focusTrio[0]}%`
+  const safeHi = Math.min(hiGroup, months.length - 1)
+  const max = Math.max(1, ...months.map(m => m.count))
+  const gw  = 700 / months.length
 
   return (
     <Card style={{ padding: '18px 20px', flex: 1, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
         <div>
-          <CardTitle>Retention rate</CardTitle>
+          <CardTitle>New leads by month</CardTitle>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 10 }}>
-            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 22, fontWeight: 700, letterSpacing: -.6, color: TEXT }}>{headline}</span>
-            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11, fontWeight: 600, color: EMERALD }}>+12%</span>
-            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11, color: LABEL }}>vs last month</span>
+            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 22, fontWeight: 700, letterSpacing: -.6, color: TEXT }}>{months[safeHi]?.count ?? 0}</span>
+            <span style={{ fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 11, color: LABEL }}>in {months[safeHi]?.label}</span>
           </div>
-        </div>
-        <div style={{ flex: 1 }} />
-        <div style={{ display: 'flex', gap: 14, alignItems: 'center', paddingTop: 2 }}>
-          {R.series.map(s => (
-            <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 10.5, fontWeight: 500, color: MUTED }}>
-              <span style={{ width: 8, height: 8, borderRadius: 2, background: s.color, display: 'block', flexShrink: 0 }} />
-              {s.name}
-            </div>
-          ))}
         </div>
       </div>
 
@@ -584,30 +551,21 @@ function RetentionChart() {
         <g stroke="#f1f3f9" strokeWidth="1">
           {[20,60,100,140].map(y => <line key={y} x1="0" y1={y} x2="700" y2={y} />)}
         </g>
-        {groups.map((g, gi) => (
-          <rect key={gi} x={g.zx} y="0" width={g.zw} height="156" rx="6" fill={g.zoneFill}
-            style={{ cursor: 'pointer' }} onMouseEnter={() => setHiGroup(gi)} />
-        ))}
-        {bars.map((b, bi) => (
-          <rect key={bi} x={b.x} y={b.y} width="8" height={b.h} rx="4" fill={b.color} opacity={b.opacity}
-            style={{ pointerEvents: 'none', transition: 'opacity .2s' }} />
-        ))}
-        {groups.map((g, gi) => (
-          <text key={gi} x={g.cx} y="172" textAnchor="middle" fill={g.labelFill}
-            style={{ font: `500 10px ${MONO}`, pointerEvents: 'none' }}>
-            {g.label}
-          </text>
-        ))}
+        {months.map((m, gi) => {
+          const h  = (m.count / max) * 140
+          const cx = gi * gw + gw / 2
+          return (
+            <g key={gi} onMouseEnter={() => setHiGroup(gi)} style={{ cursor: 'pointer' }}>
+              <rect x={(gi * gw + 2).toFixed(1)} y="0" width={(gw - 4).toFixed(1)} height="156" rx="6" fill={gi === safeHi ? '#f6f8fd' : 'transparent'} />
+              <rect x={(cx - 9).toFixed(1)} y={(156 - h).toFixed(1)} width="18" height={h.toFixed(1)} rx="4" fill={BLUE} opacity={gi === safeHi ? 1 : 0.4} style={{ pointerEvents: 'none', transition: 'opacity .2s' }} />
+              <text x={cx.toFixed(1)} y="172" textAnchor="middle" fill={gi === safeHi ? '#0f1729' : '#9aa2b8'} style={{ font: `500 10px ${MONO}`, pointerEvents: 'none' }}>{m.label}</text>
+            </g>
+          )
+        })}
       </svg>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingTop: 12, borderTop: '1px solid #eef0f6', marginTop: 4, flexWrap: 'wrap' }}>
-        <span style={{ fontFamily: MONO, fontSize: 9.5, color: LABEL, letterSpacing: '.06em', textTransform: 'uppercase' }}>{R.labels[hiGroup]} retention</span>
-        {R.series.map((s, i) => (
-          <div key={s.name} style={{ display: 'flex', alignItems: 'center', gap: 5, fontFamily: "'Plus Jakarta Sans',system-ui", fontSize: 10.5, fontWeight: 500, color: TEXT }}>
-            <span style={{ width: 7, height: 7, borderRadius: '50%', background: s.color, display: 'block', flexShrink: 0 }} />
-            {s.name} <span style={{ fontFamily: MONO, fontWeight: 600 }}>{focusTrio[i]}%</span>
-          </div>
-        ))}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingTop: 12, borderTop: '1px solid #eef0f6', marginTop: 4 }}>
+        <span style={{ fontFamily: MONO, fontSize: 9.5, color: LABEL, letterSpacing: '.06em', textTransform: 'uppercase' }}>Last 7 months · live data</span>
       </div>
     </Card>
   )
@@ -1059,7 +1017,7 @@ export default function DashboardPage() {
 
         {/* ── Retention rate + Top locations ────────────────────────────────────── */}
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 332px', gap: 16, marginBottom: 16 }}>
-          <RetentionChart />
+          <RetentionChart leads={leads} />
           <TopLocations leads={leads} />
         </div>
 

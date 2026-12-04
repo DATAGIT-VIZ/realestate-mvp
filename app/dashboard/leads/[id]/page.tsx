@@ -5,7 +5,7 @@ import { useRouter, useParams } from 'next/navigation'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { type CRMLead } from '@/lib/twenty'
-import { customFieldLabel } from '@/lib/niches'
+import { customFieldLabel, getStage } from '@/lib/niches'
 import { LogActivityModal } from '@/components/LogActivityModal'
 import { WhatsAppModal } from '@/components/WhatsAppModal'
 import { CallModal } from '@/components/CallModal'
@@ -414,7 +414,7 @@ function LeadAvatar({ lead, size = 64 }: { lead: CRMLead; size?: number }) {
 }
 
 // ─── Lifecycle track ──────────────────────────────────────────────────────────
-function LifecycleTrack({ status, activities }: { status: string; activities: LeadActivity[] }) {
+function LifecycleTrack({ status, activities, industry }: { status: string; activities: LeadActivity[]; industry?: string | null }) {
   const isDisqualified = status === 'Disqualified'
   const currentIdx     = PIPELINE.indexOf(status as typeof PIPELINE[number])
 
@@ -480,11 +480,11 @@ function LifecycleTrack({ status, activities }: { status: string; activities: Le
                 </div>
                 <div className="min-w-0 pb-4 pt-2 sm:pb-0 sm:pr-3 sm:pt-2.5">
                   <div className="flex items-center gap-1.5 text-[14px] font-semibold" style={{ color: reached ? TEXT : LABEL }}>
-                    {stage}
+                    {getStage(industry, stage).label}
                     {isCur && <span className="rounded-full border px-1.5 text-[11px] font-semibold" style={{ color: pill.color, background: pill.bg, borderColor: pill.border }}>Current</span>}
                   </div>
                   <div className="mt-0.5 text-[12.5px] sm:truncate" style={{ color: reached ? SUBTLE : LABEL }}>
-                    {hist ? `${hist.type} · ${formatShortDate(hist.date)}` : cfg.desc}
+                    {hist ? `${hist.type} · ${formatShortDate(hist.date)}` : getStage(industry, stage).description}
                   </div>
                 </div>
               </li>
@@ -506,7 +506,7 @@ function LifecycleTrack({ status, activities }: { status: string; activities: Le
                 Disqualified
                 {isDisqualified && <span className="rounded-full border px-1.5 text-[11px] font-semibold" style={{ color: STATUS_PILL.Disqualified.color, background: STATUS_PILL.Disqualified.bg, borderColor: STATUS_PILL.Disqualified.border }}>Current</span>}
               </div>
-              <div className="mt-0.5 text-[12.5px]" style={{ color: LABEL }}>{STAGE_CFG.Disqualified.desc}</div>
+              <div className="mt-0.5 text-[12.5px]" style={{ color: LABEL }}>{getStage(industry, 'Disqualified').description}</div>
             </div>
           </li>
         </ol>
@@ -1117,7 +1117,7 @@ export default function LeadDetailPage() {
         </div>
 
         {/* ══ Lifecycle ══ */}
-        <LifecycleTrack status={status} activities={activities} />
+        <LifecycleTrack status={status} activities={activities} industry={lead?.industry} />
 
         {/* ══ Main: activity + details ══ */}
         <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_380px]">

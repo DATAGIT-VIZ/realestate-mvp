@@ -73,16 +73,37 @@ function audienceLabel(f: Filters) {
 }
 
 type Recipient = { id: string; name: string; phone: string; city: string | null; score: number | null; status: string | null }
-type Preview = { total: number; reachable: number; leads: Recipient[]; byStatus?: Record<string, number> }
+type Preview = { total: number; reachable: number; leads: Recipient[]; byStatus?: Record<string, number>; industry?: string | null }
 
-// ─── Message templates ────────────────────────────────────────────────────────
-const TEMPLATES: { label: string; icon: ReactNode; body: string }[] = [
-  { label: 'New property alert', icon: <Buildings size={18} />, body: `Hi {{name}}! A new property in {{city}} matches what you're looking for, within your budget. Shall I share the details?` },
-  { label: 'Site visit invite',  icon: <CalendarCheck size={18} />, body: `Hi {{name}}, we're organising a site visit this weekend for a project in {{city}}. It's a good chance to see the homes in person. Would you like to join?` },
-  { label: 'Festival offer',     icon: <Confetti size={18} />, body: `Hi {{name}}, festive greetings from our team! There are festive offers on select projects in {{city}} this month. Want me to send you the ones that fit your budget?` },
-  { label: 'Market update',      icon: <ChartLineUp size={18} />, body: `Hi {{name}}, a quick update on {{city}}: there are new launches and price revisions in the areas you were looking at. Shall I share the latest options within your budget?` },
-  { label: 'Checking in',        icon: <ChatCircleText size={18} />, body: `Hi {{name}}, hope you're doing well! Just checking in on your property search in {{city}}. I have some fresh options that might interest you. Want me to share?` },
-]
+// ─── Message templates (niche-aware) ─────────────────────────────────────────
+type Template = { label: string; icon: ReactNode; body: string }
+
+const TEMPLATE_SETS: Record<string, Template[]> = {
+  'Real Estate': [
+    { label: 'New property alert', icon: <Buildings size={18} />, body: `Hi {{name}}! A new property in {{city}} matches what you're looking for, within your budget. Shall I share the details?` },
+    { label: 'Site visit invite',  icon: <CalendarCheck size={18} />, body: `Hi {{name}}, we're organising a site visit this weekend for a project in {{city}}. It's a good chance to see the homes in person. Would you like to join?` },
+    { label: 'Festival offer',     icon: <Confetti size={18} />, body: `Hi {{name}}, festive greetings from our team! There are festive offers on select projects in {{city}} this month. Want me to send you the ones that fit your budget?` },
+    { label: 'Market update',      icon: <ChartLineUp size={18} />, body: `Hi {{name}}, a quick update on {{city}}: there are new launches and price revisions in the areas you were looking at. Shall I share the latest options within your budget?` },
+    { label: 'Checking in',        icon: <ChatCircleText size={18} />, body: `Hi {{name}}, hope you're doing well! Just checking in on your property search in {{city}}. I have some fresh options that might interest you. Want me to share?` },
+  ],
+  // Aixture — booking-flow audit opener for boutique stays
+  'Hospitality': [
+    { label: 'Free audit offer',       icon: <ChatCircleText size={18} />, body: `Hi {{name}} team! We're Aixture — we help boutique stays get more direct bookings on their own site. Happy to run a free booking-flow audit (no obligation) and show where you're losing bookings to OTAs. Want it?` },
+    { label: 'Booking-flow teaser',    icon: <ChartLineUp size={18} />, body: `Hi {{name}} team, I took a quick look at your booking flow — a few clicks/redirects are likely sending guests to WhatsApp or OTAs instead of booking direct. Can I send over a short report with the quick wins?` },
+    { label: 'Book a call',            icon: <CalendarCheck size={18} />, body: `Hi {{name}} team, I've got your audit ready. Can I grab 15 mins to walk you through what's leaking and how to fix it? What time suits you this week?` },
+    { label: 'Quick-win nudge',        icon: <Confetti size={18} />, body: `Hi {{name}} team, one quick win from your site: fewer clicks + direct payment = more confirmed bookings you keep 100% of (no OTA commission). Want the full list?` },
+    { label: 'Re-engage (gone quiet)', icon: <ChartLineUp size={18} />, body: `Hi {{name}} team, circling back on the free booking-flow audit for your property. Still happy to show you where the direct bookings are leaking — is now a better time?` },
+  ],
+  // Lexsis — convert existing traffic for D2C/Shopify brands
+  'D2C': [
+    { label: 'Convert your traffic',   icon: <ChatCircleText size={18} />, body: `Hi {{name}} team! We're Lexsis — self-driving growth for brands that sell online. Instead of buying more traffic, we help you convert the traffic you already have. Open to a quick look at your store?` },
+    { label: 'AI landing pages',       icon: <Confetti size={18} />, body: `Hi {{name}} team, we build AI landing pages matched to each traffic source (ads, search, email, AI answers) and A/B test them — you keep the winner. Want us to build one for your top campaign?` },
+    { label: 'AI visibility hook',     icon: <ChartLineUp size={18} />, body: `Hi {{name}} team, is your brand showing up in ChatGPT / Gemini / Perplexity answers? We lifted DRANKS from 16 → 60 on AI visibility in 30 days. Want to see your score?` },
+    { label: 'Book a demo',            icon: <CalendarCheck size={18} />, body: `Hi {{name}} team, can I grab 15 mins to show Lexsis on your store — pages, A/B tests and AI visibility, with your team approving every change before it ships? What works this week?` },
+    { label: 'Re-engage (gone quiet)', icon: <ChartLineUp size={18} />, body: `Hi {{name}} team, circling back — still happy to show how Lexsis converts your existing traffic into more revenue. Is now a good time?` },
+  ],
+}
+const DEFAULT_TEMPLATES = TEMPLATE_SETS['Real Estate']
 const WA_LIMIT = 1024
 
 const ROUTES = [
@@ -109,8 +130,11 @@ export default function BroadcastPage() {
   const [loadingAud, setLoadingAud] = useState(true)
   const [audError, setAudError] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
-  const [message, setMessage] = useState(TEMPLATES[0].body)
+  const [message, setMessage] = useState(DEFAULT_TEMPLATES[0].body)
   const [template, setTemplate] = useState(0)
+  const [niche, setNiche] = useState<string>('Real Estate')
+  // Active template set follows the selected niche (auto-set from the audience's industry)
+  const TEMPLATES = TEMPLATE_SETS[niche] ?? DEFAULT_TEMPLATES
   const [previewIdx, setPreviewIdx] = useState(0)
   const [routeTo, setRouteTo] = useState('all')
   const [routeAgent, setRouteAgent] = useState('')
@@ -134,7 +158,16 @@ export default function BroadcastPage() {
         if (id !== reqId.current) return
         setLoadingAud(false)
         setAudError(r.error)
-        if (r.data) { setPreview(r.data); setPreviewIdx(0) }
+        if (r.data) {
+          setPreview(r.data); setPreviewIdx(0)
+          const ind = r.data.industry
+          if (ind && TEMPLATE_SETS[ind]) {
+            setNiche(prev => {
+              if (prev !== ind) { setTemplate(0); setMessage(TEMPLATE_SETS[ind][0].body) }
+              return ind
+            })
+          }
+        }
       })
     }, 450)
     return () => clearTimeout(t)
@@ -360,6 +393,18 @@ export default function BroadcastPage() {
 
             {/* ── 2. Message ── */}
             <Panel id="message" step={2} title="Write the message" sub="Start from a template or write your own. Tags fill in each lead's details.">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="text-[12.5px] font-medium" style={{ color: SUBTLE }}>Niche:</span>
+                {Object.keys(TEMPLATE_SETS).map(n => (
+                  <button key={n} type="button"
+                    onClick={() => { setNiche(n); setTemplate(0); setMessage(TEMPLATE_SETS[n][0].body); setResult(null) }}
+                    aria-pressed={niche === n}
+                    className="cursor-pointer rounded-[8px] border px-2.5 py-1 text-[12.5px] font-medium transition-colors"
+                    style={niche === n ? { borderColor: BLUE, background: BLUE_BG, color: BLUE } : { borderColor: BORDER, color: TEXT_2 }}>
+                    {n}
+                  </button>
+                ))}
+              </div>
               <div className="grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
                 {TEMPLATES.map((t, i) => {
                   const on = template === i

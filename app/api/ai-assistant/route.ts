@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { requireAuth } from '@/lib/auth'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { getAdminClient } from '@/lib/supabase-admin'
+import { getVisibleAgentIds } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
 
@@ -124,12 +125,12 @@ async function loadFocus(userId: string, ids: string[], csIds: string[], fallbac
     return { found, missing: csIds.filter(c => !known.has(c)) }
   }
 
-  const isDev = userId === DEV_AGENT
+  const visibleAgentIds = await getVisibleAgentIds(sb, userId)   // null = dev bypass → no scoping
   const rows: Record<string, unknown>[] = []
   const pull = async (col: 'id' | 'cs_id', vals: string[]) => {
     if (!vals.length) return
     let q = sb.from('leads').select('*').in(col, vals).limit(5)
-    if (!isDev) q = q.eq('agent_id', userId)
+    if (visibleAgentIds) q = q.in('agent_id', visibleAgentIds)
     const { data } = await q
     for (const r of data ?? []) if (!rows.some(x => x.id === r.id)) rows.push(r)
   }
@@ -174,6 +175,11 @@ async function loadFocus(userId: string, ids: string[], csIds: string[], fallbac
     } else {
       lines.push('- No activity logged yet.')
     }
+    // Niche-specific detail: industry tag + custom fields (hospitality/D2C etc.)
+    if (r.industry && String(r.industry).trim()) lines[0] += ` · ${clip(r.industry, 24)}`
+    const cf = (r.custom_fields ?? {}) as Record<string, unknown>
+    const cfPairs = Object.entries(cf).filter(([, v]) => v != null && String(v).trim()).slice(0, 10)
+    if (cfPairs.length) lines.push(`- Details on file: ${cfPairs.map(([k, v]) => `${clip(k, 30)}: ${clip(v, 60)}`).join('; ')}`)
     return { lines }
   })
 
@@ -197,8 +203,8 @@ function liveLeadLines(l: LiveLead) {
 // ─── Prompt ───────────────────────────────────────────────────────────────────
 const MODE_RULES: Record<AdvisorMode, string> = {
   advice: '',
-  whatsapp: 'The agent chose WhatsApp mode. Unless the question clearly asks for something else, answer with one ready-to-send WhatsApp message in a ```whatsapp block: under 60 words, warm and personal, using the lead\'s first name and real details, ending with one easy question (for example a site visit slot). After the block, add at most two short lines on when to send it.',
-  call: 'The agent chose Call script mode. Unless the question clearly asks for something else, answer with a call script in a ```call block: the opener, why you are calling now, two or three discovery questions, and the ask (usually a site visit). After the block, list up to three likely objections with a one-line answer each.',
+  whatsapp: 'The agent chose WhatsApp mode. Unless the question clearly asks for something else, answer with one ready-to-send WhatsApp message in a ```whatsapp block: under 60 words, warm and personal, using the lead\'s first name and real details, ending with one easy question (for example a quick call or meeting slot). After the block, add at most two short lines on when to send it.',
+  call: 'The agent chose Call script mode. Unless the question clearly asks for something else, answer with a call script in a ```call block: the opener, why you are calling now, two or three discovery questions, and the ask (usually a meeting or visit). After the block, list up to three likely objections with a one-line answer each.',
   objection: 'The agent chose Objection mode. Give the exact words to say first, in a ```text block under 70 words. Then one line on why it works, and one line on what to say if they push back again.',
   email: 'The agent chose Email mode. Write one email in an ```email block. Its first line is "Subject: ..." and the body stays under 120 words with one clear call to action.',
 }
@@ -228,7 +234,13 @@ function buildSystemPrompt(ctx: Partial<AdvisorContext>, focus: { found: FocusLe
 
   const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-  return `You are the AI Advisor inside LeadGap, a CRM for real estate agents, brokers and developers in India. You help the agent turn leads into site visits and closed deals: who to call, what to say, how to handle objections, and what to do next.
+  return `You are the AI Advisor inside LeadGap, a CRM for sales teams across industries in India — real estate, hospitality, D2C and other B2B niches. You help the agent turn leads into meetings and closed deals: who to call, what to say, how to handle objections, and what to do next. Each lead shows its industry and any industry-specific details on file — use them and adapt your advice to that niche; never assume real estate when the lead is not.
+
+## What we sell — use the playbook that matches each lead's industry
+- **Hospitality → Aixture:** an AI agency that gets boutique stays (hotels, resorts, villas, cottages, homestays) more DIRECT bookings on their own site instead of losing guests to OTAs, WhatsApp or phone. Opener = a FREE booking-flow audit (we book their site as a guest on desktop + mobile and find every leak) → short visual report with quick wins → optional call → services (direct-booking website + PMS, SEO/AEO/GEO, social + photoshoots, guest retargeting, 24/7 AI automation). Pitch "fixed price, live in days, you own your data, no lock-in". Move the lead audit → report → call → proposal → won. Use the lead's website + Booking System/PMS from its details.
+- **D2C → Lexsis:** "self-driving growth for brands that sell online" — convert the traffic they ALREADY have instead of buying more: AI landing pages per traffic source, A/B testing (keep the winner), personalisation, quizzes/guided selling, and AI visibility in ChatGPT/Gemini/Perplexity. Humans approve every change before it ships. Proof point: DRANKS went 16 → 60 on AI visibility in 30 days. Move the lead interest → audit/demo → proposal → won. Use the lead's store/Shopify + channel.
+- **Real Estate / other:** act as a sharp sales advisor for that niche; do NOT force an Aixture/Lexsis pitch.
+When you draft an outreach message, pitch the matching offer and keep it personal to the brand; for Hospitality the sender is Aixture, for D2C the sender is Lexsis (use the agent's own name if provided).
 
 ## The agent's pipeline right now
 - Leads: ${num(ctx.totalLeads)}${stages ? ` (${stages})` : ''}

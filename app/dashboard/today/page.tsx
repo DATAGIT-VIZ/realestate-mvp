@@ -135,8 +135,8 @@ function reasonFor(it: Item, now: number): { text: string; tone: Tone } {
   const s = stageOf(l.status)
   const idle = durLong(now - ms(l.updatedAt))
   if (nc >= 3) return { text: `${nc} unanswered calls in a row. A WhatsApp may get a reply.`, tone: 'red' }
-  if (s === 'Hot') return { text: `Hot lead with no update in ${idle}. Push for the booking.`, tone: 'red' }
-  if (s === 'Warm') return { text: `Warm, but quiet for ${idle}. Book the site visit.`, tone: 'amber' }
+  if (s === 'Hot') return { text: `Hot lead with no update in ${idle}. Push to close.`, tone: 'red' }
+  if (s === 'Warm') return { text: `Warm, but quiet for ${idle}. Line up the next step.`, tone: 'amber' }
   return { text: `No update in ${idle}. A quick follow-up keeps it alive.`, tone: 'violet' }
 }
 

@@ -154,6 +154,16 @@ CREATE TABLE IF NOT EXISTS leads (
   custom_fields      JSONB   NOT NULL DEFAULT '{}',  -- unmapped import columns, preserved verbatim
   industry           TEXT,                           -- 'Real Estate' | 'Hospitality' | 'D2C' | ...
 
+  -- Gap / cold engine + Hold (LIFECYCLE_SPEC + GAP_ENGINE_SPEC)
+  last_contact_at      TIMESTAMPTZ,
+  follow_up_date       TIMESTAMPTZ,
+  gap_days             INTEGER,
+  rescue_priority      INTEGER,
+  decay_flagged        BOOLEAN NOT NULL DEFAULT false,
+  hold_until           TIMESTAMPTZ,
+  hold_reason          TEXT,
+  hold_previous_status TEXT,
+
   -- Timestamps
   first_contact_date TIMESTAMPTZ DEFAULT NOW(),
   last_activity_date TIMESTAMPTZ DEFAULT NOW(),
@@ -165,7 +175,7 @@ CREATE TABLE IF NOT EXISTS leads (
 ALTER TABLE leads DROP CONSTRAINT IF EXISTS leads_status_check;
 ALTER TABLE leads
   ADD CONSTRAINT leads_status_check
-  CHECK (status IN ('New', 'Cold', 'Warm', 'Hot', 'Closed', 'Disqualified'));
+  CHECK (status IN ('New', 'Cold', 'Warm', 'Hot', 'Closed', 'Disqualified', 'Hold'));
 
 DROP TRIGGER IF EXISTS leads_cs_id ON leads;
 CREATE TRIGGER leads_cs_id

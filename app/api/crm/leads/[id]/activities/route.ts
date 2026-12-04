@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth'
 import { createNotification } from '@/lib/notifications'
 import { recalcLeadScore } from '@/lib/leadScore'
 import { resolveLeadState } from '@/lib/resolveLeadState'
+import { getVisibleWorkspaceIds, applyLeadScope } from '@/lib/workspace'
 
 export type ActivityType =
   | 'Call Made'
@@ -69,7 +70,7 @@ export async function GET(
     const { id } = await params
 
     let leadQ = sb.from('leads').select('id').eq('id', id)
-    if (!isDevBypass) leadQ = leadQ.eq('agent_id', userId!)
+    if (!isDevBypass) leadQ = applyLeadScope(leadQ, userId, await getVisibleWorkspaceIds(sb, userId))
     const { data: lead, error: leadErr } = await leadQ.single()
     if (leadErr || !lead) {
       return NextResponse.json({ data: null, error: 'Lead not found' }, { status: 404 })
@@ -130,7 +131,7 @@ export async function POST(
       .from('leads')
       .select('id, status, failed_contact_attempts, hold_previous_status, workspace_id')
       .eq('id', id)
-    if (!isDevBypass) leadQ = leadQ.eq('agent_id', userId!)
+    if (!isDevBypass) leadQ = applyLeadScope(leadQ, userId, await getVisibleWorkspaceIds(sb, userId))
     const { data: lead, error: leadErr } = await leadQ.single()
     if (leadErr || !lead) {
       return NextResponse.json({ data: null, error: 'Lead not found' }, { status: 404 })
@@ -208,13 +209,26 @@ export async function POST(
     if (newStatus !== null)             leadUpdate.status                  = newStatus
     if (newFailedAttempts !== null)     leadUpdate.failed_contact_attempts = newFailedAttempts
     if (newHoldPreviousStatus !== null) leadUpdate.hold_previous_status    = newHoldPreviousStatus
-    if (body.hold_until)               leadUpdate.hold_until               = body.hold_until
+    if (body.hold_until)                leadUpdate.hold_until              = body.hold_until
+    if (body.type === 'Hold' && body.hold_reason) leadUpdate.hold_reason  = body.hold_reason
     // Persist latest call disposition for analytics
     if (body.disposition)              leadUpdate.last_disposition         = body.disposition
     if (body.callOutcome)              leadUpdate.last_call_outcome        = body.callOutcome
     // Follow Up Set — persist date on the lead itself
     if (body.type === 'Follow Up Set' && body.nextActionDate) {
       leadUpdate.follow_up_date = body.nextActionDate
+    }
+    // Gap/cold engine: a qualifying contact resets the "going cold" clock
+    const CONTACT_TYPES = new Set([
+      'WhatsApp Sent', 'WhatsApp Received', 'Email Sent', 'Email Received',
+      'VM Done', 'OBM Done', 'Site Visit Done', 'EOI Received', 'Deal Closed',
+    ])
+    const isContact = CONTACT_TYPES.has(body.type)
+      || (body.type === 'Call Made' && body.outcome !== 'No Response' && body.callOutcome !== 'nca')
+    if (isContact) {
+      leadUpdate.last_contact_at = new Date().toISOString()
+      leadUpdate.gap_days        = 0
+      leadUpdate.decay_flagged   = false
     }
 
     if (Object.keys(leadUpdate).length > 0) {

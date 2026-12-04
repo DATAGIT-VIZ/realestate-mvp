@@ -144,3 +144,60 @@ export function customFieldLabel(industry: string | null | undefined, key: strin
   const def = getNicheFields(industry).find(f => f.storage === 'custom' && f.key === key)
   return def?.label ?? key
 }
+
+// ─── Per-niche stage labels/descriptions ────────────────────────────────────────
+// The stored `status` stays canonical (New/Cold/Warm/Hot/Closed/Hold/Disqualified);
+// only how it READS changes per niche's sales motion. Engine/rules untouched.
+export interface StageDef { label: string; description: string }
+
+export const CANONICAL_STATUSES = ['New', 'Cold', 'Warm', 'Hot', 'Closed', 'Hold', 'Disqualified'] as const
+
+const RE_STAGES: Record<string, StageDef> = {
+  New:          { label: 'New',          description: 'Fresh lead — no contact attempts yet' },
+  Cold:         { label: 'Cold',         description: 'Contacted — requirements not yet confirmed' },
+  Warm:         { label: 'Warm',         description: 'VM / OBM / site visit done' },
+  Hot:          { label: 'Hot',          description: 'EOI received — near booking' },
+  Closed:       { label: 'Closed',       description: 'Deal done — booking / registration' },
+  Hold:         { label: 'Hold',         description: 'Paused — resumes on the hold date' },
+  Disqualified: { label: 'Disqualified', description: 'Dropped — no fit or no contact' },
+}
+
+// Aixture sales motion: audit → report → call → proposal → won
+const HOSPITALITY_STAGES: Record<string, StageDef> = {
+  New:          { label: 'New prospect',  description: 'New boutique-stay prospect — not contacted yet' },
+  Cold:         { label: 'Contacted',     description: 'Reached out — audit not done yet' },
+  Warm:         { label: 'Audit / report',description: 'Booking-flow audit done or report sent' },
+  Hot:          { label: 'Call / proposal',description: 'On a call or proposal out — near close' },
+  Closed:       { label: 'Won — client',  description: 'Signed — now an Aixture client' },
+  Hold:         { label: 'Hold',          description: 'Paused — resumes on the hold date' },
+  Disqualified: { label: 'Disqualified',  description: 'Not a fit / unresponsive' },
+}
+
+// Lexsis sales motion: interest → demo → proposal → won
+const D2C_STAGES: Record<string, StageDef> = {
+  New:          { label: 'New prospect',  description: 'New D2C/Shopify brand — not contacted yet' },
+  Cold:         { label: 'Contacted',     description: 'Reached out — no demo yet' },
+  Warm:         { label: 'Audit / demo',  description: 'Traffic audit or Lexsis demo done' },
+  Hot:          { label: 'Proposal sent', description: 'Proposal out — near close' },
+  Closed:       { label: 'Won — client',  description: 'Signed — now a Lexsis client' },
+  Hold:         { label: 'Hold',          description: 'Paused — resumes on the hold date' },
+  Disqualified: { label: 'Disqualified',  description: 'Not a fit / unresponsive' },
+}
+
+const STAGES: Record<Niche, Record<string, StageDef>> = {
+  'Real Estate': RE_STAGES,
+  'Hospitality': HOSPITALITY_STAGES,
+  'D2C':         D2C_STAGES,
+  'Other':       RE_STAGES,
+}
+
+/** Stage label/description map for a niche (falls back to the real-estate/generic set). */
+export function getNicheStages(industry?: string | null): Record<string, StageDef> {
+  if (industry && industry in STAGES) return STAGES[industry as Niche]
+  return RE_STAGES
+}
+
+/** One canonical status's label+description for a niche. Unknown status → passthrough label. */
+export function getStage(industry: string | null | undefined, status: string): StageDef {
+  return getNicheStages(industry)[status] ?? { label: status, description: '' }
+}

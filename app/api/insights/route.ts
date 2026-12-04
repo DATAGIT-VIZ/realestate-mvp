@@ -194,10 +194,9 @@ export async function GET(req: NextRequest) {
       activitiesFailed = true
     }
 
-    // If the activities table is essentially empty, inject a demo set so every
-    // chart has something to render. These are computed in memory — nothing is
-    // written to the database.
-    if (activities.length < DEMO_THRESHOLD && !activitiesFailed) {
+    // Only ever inject the demo set in local dev-bypass (agentIds === null).
+    // Real workspaces must see their real data — even if sparse — never demo rows.
+    if (agentIds === null && activities.length < DEMO_THRESHOLD && !activitiesFailed) {
       activities = buildDemoActivities(leads, now)
       demo = true
     }

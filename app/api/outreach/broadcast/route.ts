@@ -2,11 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { getAdminClient } from '@/lib/supabase-admin'
 import { checkRateLimit } from '@/lib/rate-limit'
+import { getVisibleAgentIds } from '@/lib/workspace'
 
 export const runtime = 'nodejs'
-
-// Same id requireAuth() returns in dev bypass; imported leads have no agent_id there
-const DEV_AGENT = '00000000-0000-0000-0000-000000000001'
 
 type LeadRow = {
   id:            string
@@ -18,6 +16,7 @@ type LeadRow = {
   source:        string | null
   property_type: string | null
   budget_max:    number | null
+  industry:      string | null
 }
 
 // Leads live in the Supabase `leads` table (same source as GET /api/crm/leads)
@@ -25,10 +24,12 @@ async function fetchLeads(userId: string | null): Promise<LeadRow[]> {
   const sb = getAdminClient()
   if (!sb) throw new Error('Database not configured')
   let q = sb.from('leads')
-    .select('id, name, phone, city, intent_score, status, source, property_type, budget_max')
+    .select('id, name, phone, city, intent_score, status, source, property_type, budget_max, industry')
     .order('created_at', { ascending: false })
     .limit(1000)
-  if (userId !== DEV_AGENT) q = q.eq('agent_id', userId!)
+  // Workspace-scoped (owner sees team) — same base set as the Leads page.
+  const visibleAgentIds = await getVisibleAgentIds(sb, userId)
+  if (visibleAgentIds) q = q.in('agent_id', visibleAgentIds)
   const { data, error } = await q
   if (error) throw new Error(error.message)
   return (data ?? []) as LeadRow[]
@@ -90,10 +91,16 @@ export async function GET(req: NextRequest) {
     const byStatus: Record<string, number> = {}
     for (const l of reachable) { const st = l.status ?? 'New'; byStatus[st] = (byStatus[st] ?? 0) + 1 }
 
+    // Dominant industry across the audience → drives niche-appropriate templates on the page
+    const indCounts: Record<string, number> = {}
+    for (const l of filtered) { const i = (l.industry ?? '').trim(); if (i) indCounts[i] = (indCounts[i] ?? 0) + 1 }
+    const industry = Object.entries(indCounts).sort(([, a], [, b]) => b - a)[0]?.[0] ?? null
+
     return NextResponse.json({
       data: {
         total:     filtered.length,
         reachable: reachable.length,
+        industry,
         byStatus,
         leads:     reachable.slice(0, 50).map(l => ({
           id:     l.id,
